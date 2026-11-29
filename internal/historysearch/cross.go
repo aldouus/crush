@@ -66,6 +66,28 @@ func SearchAcross(
 	semantic *bool,
 	candidateLimit, sessionLimit int,
 ) (CrossResult, error) {
+	return SearchAcrossOpts(ctx, sources, query, CrossOptions{
+		Scope:          scope,
+		Semantic:       semantic,
+		CandidateLimit: candidateLimit,
+		SessionLimit:   sessionLimit,
+	})
+}
+
+// CrossOptions configures [SearchAcrossOpts].
+type CrossOptions struct {
+	Scope          Scope
+	Semantic       *bool
+	CandidateLimit int
+	SessionLimit   int
+	// ExcludeArchived drops hits from archived sessions.
+	ExcludeArchived bool
+}
+
+// SearchAcrossOpts is [SearchAcross] configured by opts.
+func SearchAcrossOpts(ctx context.Context, sources []Source, query string, opts CrossOptions) (CrossResult, error) {
+	scope, semantic := opts.Scope, opts.Semantic
+	candidateLimit, sessionLimit := opts.CandidateLimit, opts.SessionLimit
 	if candidateLimit <= 0 {
 		_, candidateLimit = ResolveLimits(sessionLimit)
 	}
@@ -78,10 +100,11 @@ func SearchAcross(
 
 	for _, src := range sources {
 		res, err := Search(ctx, src.Messages, src.Sessions, src.Emb, query, Options{
-			Scope:    scope,
-			Semantic: semantic,
-			Limit:    candidateLimit,
-			Offset:   0,
+			Scope:           scope,
+			Semantic:        semantic,
+			Limit:           candidateLimit,
+			Offset:          0,
+			ExcludeArchived: opts.ExcludeArchived,
 		})
 		if err != nil {
 			if firstErr == nil {

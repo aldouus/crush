@@ -156,6 +156,12 @@ type NodeSearchHistoryParams struct {
 	Query string `json:"query"`
 	Limit int    `json:"limit,omitempty"`
 	Scope string `json:"scope,omitempty"`
+	// Semantic overrides the hybrid_search default (nil = config).
+	Semantic *bool `json:"semantic,omitempty"`
+	// ExcludeArchived drops hits from archived sessions.
+	ExcludeArchived bool `json:"exclude_archived,omitempty"`
+	// Root, when set, limits the search to workspaces rooted at Root.
+	Root string `json:"root,omitempty"`
 } //@name proto.NodeSearchHistoryParams
 
 // NodeSearchHistoryResult is the POST /v1/history/search response.

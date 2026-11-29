@@ -56,8 +56,13 @@ func (b *Backend) searchAllWorkspaces(ctx context.Context, requestingWorkspaceID
 	sources, ids, closeAll := b.historySources(embParams)
 	defer closeAll()
 
-	res, err := historysearch.SearchAcross(ctx, sources, params.Query,
-		historysearch.Scope(params.Scope), params.Semantic, candidateLimit, sessionLimit)
+	res, err := historysearch.SearchAcrossOpts(ctx, sources, params.Query, historysearch.CrossOptions{
+		Scope:           historysearch.Scope(params.Scope),
+		Semantic:        params.Semantic,
+		CandidateLimit:  candidateLimit,
+		SessionLimit:    sessionLimit,
+		ExcludeArchived: params.ExcludeArchived,
+	})
 	if err != nil {
 		return proto.SearchHistoryResult{}, err
 	}

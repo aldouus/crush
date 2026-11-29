@@ -345,6 +345,9 @@ type SearchHistoryParams struct {
 	// fetch, so a message offset would not align to session boundaries).
 	// It is currently ignored by the backend.
 	Offset int `json:"offset,omitempty"`
+	// ExcludeArchived drops hits from archived sessions (default: keep
+	// them). Honored by the cross-workspace search.
+	ExcludeArchived bool `json:"exclude_archived,omitempty"`
 }
 
 // SessionHit is one per-session search result: the search collapses the
