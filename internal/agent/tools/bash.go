@@ -456,6 +456,7 @@ func backgroundedBashResponse(bgShell *shell.BackgroundShell, params BashParams,
 
 // formatOutput formats the output of a completed command with error handling
 func formatOutput(stdout, stderr string, execErr error) string {
+	stderr = stripGHListenHint(stderr)
 	interrupted := shell.IsInterrupt(execErr)
 	exitCode := shell.ExitCode(execErr)
 
