@@ -76,6 +76,12 @@ func TestPlanInstallsToolChoice(t *testing.T) {
 		}
 		return "/bin/npm", nil
 	}
+	for _, bad := range []string{"../x", "/etc", "a/../../x"} {
+		got = PlanInstalls(root, []string{bad}, all)
+		require.Equal(t, "skipped", got[0].Status, bad)
+		require.Empty(t, got[0].Tool, bad)
+	}
+
 	got = PlanInstalls(root, []string{".", "b"}, noBun)
 	require.Equal(t, "skipped", got[0].Status)
 	require.Contains(t, got[0].Error, "bun not found on PATH")

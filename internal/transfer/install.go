@@ -86,6 +86,16 @@ func PlanInstalls(root string, dirs []string, lookPath func(string) (string, err
 	}
 	out := make([]Install, 0, len(dirs))
 	for _, rel := range dirs {
+		clean := path.Clean(rel)
+		if path.IsAbs(clean) || !filepath.IsLocal(filepath.FromSlash(clean)) && clean != "." {
+			out = append(out, Install{Dir: rel, Status: "skipped", Error: "unsafe package path"})
+			continue
+		}
+		rel = clean
+		if !withinRoot(root, rel) {
+			out = append(out, Install{Dir: rel, Status: "skipped", Error: "package path leaves the project"})
+			continue
+		}
 		in := Install{Dir: rel, Tool: InstallTool(joinRel(root, rel)), Status: "started"}
 		if _, err := lookPath(in.Tool); err != nil {
 			in.Status, in.Error = "skipped", in.Tool+" not found on PATH"
@@ -105,4 +115,18 @@ func RunInstall(ctx context.Context, root string, in Install) ([]byte, error) {
 func fileExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.Mode().IsRegular()
+}
+
+// withinRoot reports whether rel, with symlinks resolved, stays inside root.
+func withinRoot(root, rel string) bool {
+	base, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(joinRel(root, rel))
+	if err != nil {
+		return false
+	}
+	r, err := filepath.Rel(base, dir)
+	return err == nil && (r == "." || filepath.IsLocal(r))
 }
