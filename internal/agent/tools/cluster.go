@@ -240,8 +240,12 @@ func runClusterSpawn(
 			addr, nodeLabel, softErr, addr,
 		)), nil
 	}
+	warning := ""
+	if target.Warning != "" {
+		warning = "\n" + target.Warning
+	}
 	return fantasy.NewTextResponse(fmt.Sprintf(
-		"Created and %s to %s on node %s (session=%s, workspace=%s). It reports back to you (%s) only if your prompt asks it to reply via swarm.",
-		delivery, addr, nodeLabel, target.SessionID, target.WorkspaceID, sender.address,
+		"Created and %s to %s on node %s (session=%s, workspace=%s). It reports back to you (%s) only if your prompt asks it to reply via swarm.%s",
+		delivery, addr, nodeLabel, target.SessionID, target.WorkspaceID, sender.address, warning,
 	)), nil
 }

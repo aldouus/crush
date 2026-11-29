@@ -120,6 +120,8 @@ func TestCreateSwarmSessionAtPath_RejectsMissingDir(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does", "not", "exist")
 	_, _, err = b.CreateSwarmSessionAtPath(t.Context(), missing, "hello", "")
 	require.ErrorIs(t, err, backend.ErrSwarmPathNotDir)
+	require.Contains(t, err.Error(), "path does not exist: "+missing)
+	require.Contains(t, err.Error(), "nearest existing parent:")
 	require.NoDirExists(t, missing, "must not create the missing directory")
 
 	file := filepath.Join(t.TempDir(), "file.txt")

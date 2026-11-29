@@ -142,6 +142,7 @@ func (b *Backend) HandleRemoteSwarmCreate(ctx context.Context, req SwarmCreateRe
 		Color:       sess.Color,
 		Animal:      sess.Animal,
 		NodeID:      b.selfNodeID(),
+		Warning:     gitHeadWarning(home.Expand(req.Path)),
 	}
 	if ws, ok := b.workspaces.Get(wsID); ok {
 		res.WorkspaceRoot = ws.resolvedPath

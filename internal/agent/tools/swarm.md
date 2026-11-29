@@ -31,10 +31,15 @@ Special addresses:
   message. Choose the target workspace one of two ways:
   - `workspace_id` — an existing, currently-running workspace. Defaults
     to the sender's own workspace when omitted.
-  - `path` — a directory path. The workspace rooted there is brought up
-    if it is not currently running (created on disk if new, or attached
-    if previously detached), then the session is created in it. `path`
-    takes precedence over `workspace_id` when both are set.
+  - `path` — an existing directory path. The workspace rooted there is
+    brought up if it is not currently running (initialized if new, or
+    attached if previously detached), then the session is created in
+    it. `path` takes precedence over `workspace_id` when both are set.
+    If the path doesn't exist (or isn't a directory), creation fails and
+    the error tells you: the bad path, the closest known workspace paths
+    ("did you mean"), and a directory-only listing of the nearest
+    existing parent. Pick a path from that output and retry; don't
+    guess.
   Optionally pass `model` to choose what the new session runs on: a
   configured role name (`large`, `small`, `worker`, or a user-defined
   role), `provider/model`, or a bare model id, resolved in the TARGET
