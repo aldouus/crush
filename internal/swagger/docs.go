@@ -1150,6 +1150,111 @@ const docTemplate = `{
                 "x-crush-scope": "never"
             }
         },
+        "/schedules": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "schedules"
+                ],
+                "summary": "List scheduled wake-ups",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/schedule.Job"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                },
+                "x-crush-scope": "never"
+            }
+        },
+        "/schedules/{jid}": {
+            "delete": {
+                "tags": [
+                    "schedules"
+                ],
+                "summary": "Delete scheduled wake-up",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Schedule ID",
+                        "name": "jid",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                },
+                "x-crush-scope": "never"
+            }
+        },
+        "/schedules/{jid}/pause": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "schedules"
+                ],
+                "summary": "Pause or resume scheduled wake-up",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Schedule ID",
+                        "name": "jid",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Pause state",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/proto.SchedulePause"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                },
+                "x-crush-scope": "never"
+            }
+        },
         "/session-bundle": {
             "post": {
                 "consumes": [
@@ -9797,6 +9902,14 @@ const docTemplate = `{
                 }
             }
         },
+        "proto.SchedulePause": {
+            "type": "object",
+            "properties": {
+                "paused": {
+                    "type": "boolean"
+                }
+            }
+        },
         "proto.SearchHistoryParams": {
             "type": "object",
             "properties": {
@@ -10538,6 +10651,65 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "schedule.Job": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "cron": {
+                    "type": "string"
+                },
+                "every": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/schedule.Kind"
+                },
+                "last_run": {
+                    "type": "string"
+                },
+                "max_runs": {
+                    "type": "integer"
+                },
+                "next_run": {
+                    "type": "string"
+                },
+                "paused": {
+                    "type": "boolean"
+                },
+                "permission_policy": {
+                    "description": "PermissionPolicy is the turn permission policy captured when the\njob was created, so headless deny-mode callers stay denied.",
+                    "type": "string"
+                },
+                "prompt": {
+                    "type": "string"
+                },
+                "runs": {
+                    "type": "integer"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "workspace_root": {
+                    "type": "string"
+                }
+            }
+        },
+        "schedule.Kind": {
+            "type": "string",
+            "enum": [
+                "loop",
+                "cron"
+            ],
+            "x-enum-varnames": [
+                "KindLoop",
+                "KindCron"
+            ]
         },
         "server.CreateWorktreeRequest": {
             "type": "object",

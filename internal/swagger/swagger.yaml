@@ -2135,6 +2135,11 @@ definitions:
       result:
         $ref: '#/definitions/proto.SkillReadResult'
     type: object
+  proto.SchedulePause:
+    properties:
+      paused:
+        type: boolean
+    type: object
   proto.SearchHistoryParams:
     properties:
       all_workspaces:
@@ -2700,6 +2705,48 @@ definitions:
           $ref: '#/definitions/proto.WorkspaceRoot'
         type: array
     type: object
+  schedule.Job:
+    properties:
+      created_at:
+        type: string
+      cron:
+        type: string
+      every:
+        type: string
+      id:
+        type: string
+      kind:
+        $ref: '#/definitions/schedule.Kind'
+      last_run:
+        type: string
+      max_runs:
+        type: integer
+      next_run:
+        type: string
+      paused:
+        type: boolean
+      permission_policy:
+        description: |-
+          PermissionPolicy is the turn permission policy captured when the
+          job was created, so headless deny-mode callers stay denied.
+        type: string
+      prompt:
+        type: string
+      runs:
+        type: integer
+      session_id:
+        type: string
+      workspace_root:
+        type: string
+    type: object
+  schedule.Kind:
+    enum:
+    - loop
+    - cron
+    type: string
+    x-enum-varnames:
+    - KindLoop
+    - KindCron
   server.CreateWorktreeRequest:
     properties:
       from_snapshot_id:
@@ -3523,6 +3570,75 @@ paths:
       summary: Serve drifted sessions
       tags:
       - replication
+      x-crush-scope: never
+  /schedules:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/schedule.Job'
+            type: array
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/proto.Error'
+      summary: List scheduled wake-ups
+      tags:
+      - schedules
+      x-crush-scope: never
+  /schedules/{jid}:
+    delete:
+      parameters:
+      - description: Schedule ID
+        in: path
+        name: jid
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/proto.Error'
+      summary: Delete scheduled wake-up
+      tags:
+      - schedules
+      x-crush-scope: never
+  /schedules/{jid}/pause:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Schedule ID
+        in: path
+        name: jid
+        required: true
+        type: string
+      - description: Pause state
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/proto.SchedulePause'
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/proto.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/proto.Error'
+      summary: Pause or resume scheduled wake-up
+      tags:
+      - schedules
       x-crush-scope: never
   /session-bundle:
     post:

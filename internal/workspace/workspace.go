@@ -23,6 +23,7 @@ import (
 	"github.com/taigrr/crush/internal/permission"
 	"github.com/taigrr/crush/internal/proto"
 	"github.com/taigrr/crush/internal/question"
+	"github.com/taigrr/crush/internal/schedule"
 	"github.com/taigrr/crush/internal/session"
 	"github.com/taigrr/crush/internal/sessionimport"
 	"github.com/taigrr/crush/internal/skills"
@@ -399,6 +400,11 @@ type Workspace interface {
 
 	// Milestones
 	ListMilestones(ctx context.Context, sessionID string) ([]Milestone, error)
+
+	// Scheduled wake-ups (loop and cron tools), server-global.
+	ListSchedules(ctx context.Context) ([]schedule.Job, error)
+	DeleteSchedule(ctx context.Context, id string) error
+	SetSchedulePaused(ctx context.Context, id string, paused bool) error
 
 	// Garbage Collection
 	SnapshotGC(ctx context.Context) (int64, error)
