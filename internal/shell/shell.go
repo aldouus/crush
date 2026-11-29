@@ -112,6 +112,7 @@ func NewShell(opts *Options) *Shell {
 
 	// Allow tools to detect execution by Crush.
 	env = append(env, CrushEnvMarkers()...)
+	env = append(env, nonInteractiveEnv(env)...)
 
 	logger := opts.Logger
 	if logger == nil {
@@ -322,4 +323,25 @@ func ExitCode(err error) int {
 		return int(exitErr)
 	}
 	return 1
+}
+
+// nonInteractiveEnv returns defaults for the agent's bash tool only (not the
+// user's terminal): GH_PROMPT_DISABLED stops gh from blocking on prompts the
+// agent cannot answer; GH_NO_UPDATE_NOTIFIER and
+// GH_NO_EXTENSION_UPDATE_NOTIFIER drop "new release" banners from output.
+// Values already present in the environment win.
+func nonInteractiveEnv(env []string) []string {
+	defaults := []string{
+		"GH_PROMPT_DISABLED=1",
+		"GH_NO_UPDATE_NOTIFIER=1",
+		"GH_NO_EXTENSION_UPDATE_NOTIFIER=1",
+	}
+	out := make([]string, 0, len(defaults))
+	for _, kv := range defaults {
+		key, _, _ := strings.Cut(kv, "=")
+		if !slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, key+"=") }) {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
