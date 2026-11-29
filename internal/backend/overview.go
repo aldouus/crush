@@ -213,6 +213,7 @@ func (b *Backend) attachedSessionOverviews(ctx context.Context, ws *Workspace) [
 			Animal:     s.Animal,
 			Favorite:   s.Favorite,
 			OwnerNode:  s.OwnerNode,
+			StopReason: string(s.StopReason),
 		})
 	}
 	return out

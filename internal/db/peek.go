@@ -149,6 +149,8 @@ type PeekedSession struct {
 	// OwnerNode is the cluster node that owns the session ("" = this
 	// database's node).
 	OwnerNode string
+	// StopReason is the raw stop_reason column ("" when absent).
+	StopReason string
 }
 
 // Unread reports whether the session finished a run more recently than it
@@ -225,6 +227,7 @@ SELECT
     %s,
     %s,
     %s,
+    %s,
     %s
 FROM sessions
 WHERE parent_session_id IS NULL
@@ -238,6 +241,7 @@ ORDER BY updated_at DESC`,
 		sel("animal", "''"),
 		sel("favorite", "0"),
 		sel("owner_node", "''"),
+		sel("stop_reason", "''"),
 		archivedFilter(cols, withArchived),
 	)
 
@@ -259,6 +263,7 @@ ORDER BY updated_at DESC`,
 			animal     sql.NullString
 			favorite   sql.NullInt64
 			owner      sql.NullString
+			stop       sql.NullString
 		)
 		if err := rows.Scan(
 			&p.ID,
@@ -273,11 +278,13 @@ ORDER BY updated_at DESC`,
 			&animal,
 			&favorite,
 			&owner,
+			&stop,
 		); err != nil {
 			return nil, err
 		}
 		p.WorkingDir = workingDir.String
 		p.OwnerNode = owner.String
+		p.StopReason = stop.String
 		p.LastFinishedAt = finished.Int64
 		p.LastSeenAt = seen.Int64
 		p.Archived = archived.Valid && archived.Int64 != 0

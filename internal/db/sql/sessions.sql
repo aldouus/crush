@@ -154,3 +154,16 @@ WHERE id = sqlc.arg('id') OR parent_session_id = sqlc.arg('id');
 UPDATE sessions
 SET model_ref = sqlc.narg('model_ref')
 WHERE id = sqlc.arg('id');
+
+-- name: SetSessionStopReason :exec
+UPDATE sessions
+SET stop_reason = sqlc.arg('stop_reason')
+WHERE id = sqlc.arg('id');
+
+-- name: MarkInterruptedSessions :many
+-- A 'running' marker at startup means the server stopped mid-turn
+-- (kill, restart, crash, power loss). Only sessions owned here.
+UPDATE sessions
+SET stop_reason = 'interrupted'
+WHERE stop_reason = 'running' AND owner_node IS NULL
+RETURNING id;

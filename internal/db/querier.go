@@ -83,6 +83,9 @@ type Querier interface {
 	ListSourceIDsForSignature(ctx context.Context, arg ListSourceIDsForSignatureParams) ([]string, error)
 	ListUserMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
 	ListWorktrees(ctx context.Context, sessionID string) ([]Worktree, error)
+	// A 'running' marker at startup means the server stopped mid-turn
+	// (kill, restart, crash, power loss). Only sessions owned here.
+	MarkInterruptedSessions(ctx context.Context) ([]string, error)
 	MarkSessionFinished(ctx context.Context, id string) error
 	MarkSessionSeen(ctx context.Context, id string) error
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
@@ -91,6 +94,7 @@ type Querier interface {
 	SetSessionModelRef(ctx context.Context, arg SetSessionModelRefParams) error
 	SetSessionMovedTo(ctx context.Context, arg SetSessionMovedToParams) error
 	SetSessionOwner(ctx context.Context, arg SetSessionOwnerParams) error
+	SetSessionStopReason(ctx context.Context, arg SetSessionStopReasonParams) error
 	// Only assign the identity if the row does not already have BOTH
 	// fields set, so concurrent writers (startup backfill + Created-event
 	// subscriber) can't clobber a persisted identity with a

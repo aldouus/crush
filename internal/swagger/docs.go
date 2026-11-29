@@ -10292,6 +10292,10 @@ const docTemplate = `{
                     "description": "ReplicaReason explains a ReadOnly replica, e.g. \"owner unreachable:\ncontext deadline exceeded\". OwnerUnreachableSince is when this node\nstarted failing to reach the owner (unix ms; 0 if unknown).",
                     "type": "string"
                 },
+                "stop_reason": {
+                    "description": "StopReason is how the session's most recent turn ended (see\nsession.StopReason): \"\", running, completed, user_canceled, error,\nor interrupted.",
+                    "type": "string"
+                },
                 "title": {
                     "type": "string"
                 },

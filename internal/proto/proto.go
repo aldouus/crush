@@ -272,6 +272,10 @@ type SessionOverview struct {
 	// started failing to reach the owner (unix ms; 0 if unknown).
 	ReplicaReason         string `json:"replica_reason,omitempty"`
 	OwnerUnreachableSince int64  `json:"owner_unreachable_since,omitempty"`
+	// StopReason is how the session's most recent turn ended (see
+	// session.StopReason): "", running, completed, user_canceled, error,
+	// or interrupted.
+	StopReason string `json:"stop_reason,omitempty"`
 }
 
 // WorkspaceOverview groups a workspace's sessions for the picker. Attached

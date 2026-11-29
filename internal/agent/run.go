@@ -20,6 +20,7 @@ import (
 	"github.com/taigrr/crush/internal/message"
 	"github.com/taigrr/crush/internal/permission"
 	"github.com/taigrr/crush/internal/pubsub"
+	"github.com/taigrr/crush/internal/session"
 	"github.com/taigrr/crush/internal/stringext"
 	"github.com/taigrr/fantasy"
 	"github.com/taigrr/fantasy/providers/anthropic"
@@ -206,6 +207,11 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 		// expect for queued turns.
 		return nil, nil
 	}
+
+	a.setStopReason(ctx, call.SessionID, session.StopReasonRunning)
+	defer func() {
+		a.setStopReason(ctx, call.SessionID, turnStopReason(ctx, retErr))
+	}()
 
 	// Copy mutable fields under lock to avoid races with
 	// SetTools/SetModels, then drop tools that opt out of this turn's

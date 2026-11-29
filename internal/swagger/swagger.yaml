@@ -2448,6 +2448,12 @@ definitions:
           context deadline exceeded". OwnerUnreachableSince is when this node
           started failing to reach the owner (unix ms; 0 if unknown).
         type: string
+      stop_reason:
+        description: |-
+          StopReason is how the session's most recent turn ended (see
+          session.StopReason): "", running, completed, user_canceled, error,
+          or interrupted.
+        type: string
       title:
         type: string
       unread:

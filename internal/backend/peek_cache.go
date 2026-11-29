@@ -11,6 +11,7 @@ import (
 
 	"github.com/taigrr/crush/internal/db"
 	"github.com/taigrr/crush/internal/proto"
+	"github.com/taigrr/crush/internal/session"
 )
 
 // peekCache memoizes read-only session listings of detached workspaces,
@@ -146,6 +147,7 @@ func peekedOverviews(peeked []db.PeekedSession) []proto.SessionOverview {
 			Animal:     p.Animal,
 			Favorite:   p.Favorite,
 			OwnerNode:  p.OwnerNode,
+			StopReason: detachedStopReason(p.StopReason),
 		})
 	}
 	sortSessionOverviews(out)
@@ -198,4 +200,14 @@ func (c *peekCache) put(dataDir string, e peekEntry) {
 		c.total -= len(c.entries[victim].sessions)
 		delete(c.entries, victim)
 	}
+}
+
+// detachedStopReason reports a detached workspace's stop reason. Nothing
+// runs in a detached workspace, so a leftover running marker is a turn
+// the server lost; it is marked so on disk when the workspace reattaches.
+func detachedStopReason(raw string) string {
+	if raw == string(session.StopReasonRunning) {
+		return string(session.StopReasonInterrupted)
+	}
+	return raw
 }
