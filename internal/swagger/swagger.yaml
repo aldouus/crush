@@ -70,6 +70,12 @@ definitions:
         type: boolean
       supports_attachments:
         type: boolean
+      supports_fast:
+        description: |-
+          SupportsFast reports that the model has a faster serving tier selectable
+          per request on this same model id. Models that are fast only as a
+          separate id (a "*-fast" model) do not set it.
+        type: boolean
     type: object
   catwalk.ModelOptions:
     properties:
@@ -496,6 +502,9 @@ definitions:
     type: object
   config.SelectedModel:
     properties:
+      fast:
+        description: Used by models that advertise a fast serving tier.
+        type: boolean
       frequency_penalty:
         type: number
       max_tokens:
