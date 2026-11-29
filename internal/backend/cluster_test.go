@@ -18,6 +18,7 @@ import (
 type fakeBridge struct {
 	published []proto.AttentionEvent
 	lookup    []SwarmLookupResult
+	lookupErr error
 	sent      []SwarmLookupResult
 	sentPart  proto.SwarmMessage
 }
@@ -29,7 +30,7 @@ func (f *fakeBridge) PublishAttention(ev proto.AttentionEvent) {
 }
 
 func (f *fakeBridge) SwarmLookup(context.Context, string) ([]SwarmLookupResult, error) {
-	return f.lookup, nil
+	return f.lookup, f.lookupErr
 }
 
 func (f *fakeBridge) SwarmSend(_ context.Context, t SwarmLookupResult, p proto.SwarmMessage, _ proto.PermissionPolicy) (SwarmSendResult, error) {

@@ -172,6 +172,16 @@ func (p PeekedSession) Unread() bool {
 // whatever columns exist, with missing values defaulted to zero. A missing
 // database file yields an empty slice and no error.
 func PeekSessions(ctx context.Context, dataDir string) ([]PeekedSession, error) {
+	return peekSessions(ctx, dataDir, false)
+}
+
+// PeekSessionsWithArchived is [PeekSessions] including archived
+// sessions (flagged by [PeekedSession.Archived]).
+func PeekSessionsWithArchived(ctx context.Context, dataDir string) ([]PeekedSession, error) {
+	return peekSessions(ctx, dataDir, true)
+}
+
+func peekSessions(ctx context.Context, dataDir string, withArchived bool) ([]PeekedSession, error) {
 	dbPath := filepath.Join(dataDir, "crush.db")
 	if _, err := os.Stat(dbPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -228,7 +238,7 @@ ORDER BY updated_at DESC`,
 		sel("animal", "''"),
 		sel("favorite", "0"),
 		sel("owner_node", "''"),
-		archivedFilter(cols),
+		archivedFilter(cols, withArchived),
 	)
 
 	rows, err := conn.QueryContext(ctx, query)
@@ -292,8 +302,8 @@ func archivedProjection(cols map[string]bool) string {
 }
 
 // archivedFilter excludes archived sessions when the column exists.
-func archivedFilter(cols map[string]bool) string {
-	if cols["archived_at"] {
+func archivedFilter(cols map[string]bool, withArchived bool) string {
+	if cols["archived_at"] && !withArchived {
 		return "archived_at IS NULL"
 	}
 	return "1=1"

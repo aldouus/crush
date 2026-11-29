@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -33,7 +35,15 @@ const (
 )
 
 const (
-	swarmLookupWindow = 1500 * time.Millisecond
+	// swarmLookupWindow bounds how long a lookup waits for other nodes.
+	// Answering nodes peek their detached workspaces on disk, which can
+	// take a moment on a busy machine over a slow link.
+	swarmLookupWindow = 3 * time.Second
+	// meshRequestAttempts and meshRequestBackoff retry a request that
+	// found no responder: a node's server can briefly lack its
+	// subscriptions while it restarts.
+	meshRequestAttempts = 3
+	meshRequestBackoff  = time.Second
 	// overviewTimeout bounds a background overview refresh. Requests
 	// never wait on it (except the first load, see firstLoadWait), so it
 	// can be generous enough for a large list over a slow link.
@@ -105,10 +115,14 @@ func (m *meshBridge) SwarmLookup(ctx context.Context, address string) ([]backend
 	if err := nc.PublishRequest(subjSwarmLookup, inbox, data); err != nil {
 		return nil, err
 	}
-	expected := len(m.node.Members())
+	members := m.node.Members()
+	pending := make(map[string]string, len(members))
+	for _, mem := range members {
+		pending[mem.NodeID] = cmp.Or(mem.Name, mem.NodeID)
+	}
 	deadline := time.Now().Add(swarmLookupWindow)
 	var matches []backend.SwarmLookupResult
-	for replies := 0; replies < expected; {
+	for replies := 0; replies < len(members); {
 		wait := time.Until(deadline)
 		if wait <= 0 {
 			break
@@ -119,7 +133,11 @@ func (m *meshBridge) SwarmLookup(ctx context.Context, address string) ([]backend
 		}
 		replies++
 		var rep swarmLookupReply
-		if json.Unmarshal(msg.Data, &rep) != nil || rep.Match == nil {
+		if json.Unmarshal(msg.Data, &rep) != nil {
+			continue
+		}
+		delete(pending, rep.NodeID)
+		if rep.Match == nil {
 			continue
 		}
 		if rep.Error == backend.ErrSwarmAddressAmbiguous.Error() {
@@ -128,7 +146,38 @@ func (m *meshBridge) SwarmLookup(ctx context.Context, address string) ([]backend
 		rep.Match.NodeID = rep.NodeID
 		matches = append(matches, *rep.Match)
 	}
+	if len(pending) > 0 {
+		names := slices.Sorted(maps.Values(pending))
+		return matches, &backend.SwarmNodesSilentError{Nodes: names, Window: swarmLookupWindow}
+	}
 	return matches, nil
+}
+
+// request sends a mesh request to nodeID, retrying briefly when no
+// responder is subscribed (the node's server is busy or restarting).
+func (m *meshBridge) request(ctx context.Context, subject, nodeID string, data []byte) (*nats.Msg, error) {
+	return requestWithRetry(ctx, cmp.Or(m.MemberName(nodeID), nodeID), meshRequestBackoff, func(ctx context.Context) (*nats.Msg, error) {
+		return m.mesh.Request(ctx, subject, data)
+	})
+}
+
+func requestWithRetry(ctx context.Context, node string, backoff time.Duration, do func(context.Context) (*nats.Msg, error)) (*nats.Msg, error) {
+	var err error
+	for attempt := range meshRequestAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(backoff):
+			}
+		}
+		var msg *nats.Msg
+		msg, err = do(ctx)
+		if !errors.Is(err, nats.ErrNoResponders) {
+			return msg, err
+		}
+	}
+	return nil, fmt.Errorf("node %s is online but its Crush server did not respond (busy or restarting); retry shortly: %w", node, err)
 }
 
 // withTimeout returns a context bounded by d. The cancel func is
@@ -157,7 +206,7 @@ func (m *meshBridge) SwarmSend(ctx context.Context, target backend.SwarmLookupRe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	msg, err := m.mesh.Request(ctx, subjSwarmSend+target.NodeID, data)
+	msg, err := m.request(ctx, subjSwarmSend+target.NodeID, target.NodeID, data)
 	if err != nil {
 		return backend.SwarmSendResult{}, err
 	}
@@ -187,7 +236,7 @@ func (m *meshBridge) SwarmCreate(ctx context.Context, nodeID string, req backend
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	msg, err := m.mesh.Request(ctx, subjSwarmCreate+nodeID, data)
+	msg, err := m.request(ctx, subjSwarmCreate+nodeID, nodeID, data)
 	if err != nil {
 		return backend.SwarmLookupResult{}, err
 	}
