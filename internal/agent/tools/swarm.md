@@ -1,6 +1,8 @@
 The swarm tool sends a message from the current session to another
 session identified by a color-animal address (or raw session id). The
-target may live in any running workspace on this Crush backend.
+target may live in any workspace on this Crush backend or on any other
+node of the cluster. All sessions are peers: there is no parent/child
+relationship between a sender and the sessions it messages or spawns.
 
 Address formats accepted:
 
@@ -11,6 +13,28 @@ Address formats accepted:
   form. The shorthash is the last 4 characters of the target session's
   UUID (lowercased).
 - A raw session UUID — always unambiguous.
+
+Every form works for sessions on this node and on other cluster nodes.
+Multi-word animals are written with hyphens (`lime-crane-fly-091d`);
+a space inside the animal is accepted too (`lime-crane fly`).
+
+Archived and sleeping targets:
+
+- An archived session is still addressable by any form. Live sessions
+  are preferred: an archived one is picked only when no live session
+  matches the address. Delivering to it unarchives (resurrects) it.
+- A session whose workspace is sleeping (detached after going idle,
+  here or on another node) is woken: the workspace is brought back up
+  on delivery. No need to spawn a replacement.
+
+Errors:
+
+- "does not match any session ... nodes X did not answer within Ns":
+  nothing matched here and the named nodes did not reply in time, so
+  the target may exist there. Retry, or use the raw session UUID.
+- "node X is online but its Crush server did not respond (busy or
+  restarting)": the send was already retried; wait a little and retry.
+- "matches multiple sessions": add the shorthash or use the raw UUID.
 
 Modes:
 
@@ -24,6 +48,19 @@ Modes:
   agent treats the marker as an aside to fold into the ongoing turn
   rather than a fresh instruction. If the target is idle the marker
   is inert; the behavior collapses to `queue`.
+
+Interrupting a stuck session: a `queue` message waits behind the
+target's current turn, which may never end if the target is stuck.
+Send a `btw` aside so it is folded into the running turn, and if the
+target still does not respond, cancel its current turn (with the
+session management tool) and then send a normal `queue` message.
+
+Getting answers back: there is no automatic reply. When you need the
+target's answer before you can continue, say so in the prompt and give
+your own address (e.g. "reply via swarm to <your-color-animal>"), then
+end your turn; the reply arrives as a new user turn in this session.
+For fire-and-forget work (status updates, handing off independent
+tasks), do not ask for a reply.
 
 Special addresses:
 

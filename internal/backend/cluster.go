@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/taigrr/crush/internal/cluster"
@@ -167,25 +168,35 @@ func mergeReplicas(local []proto.WorkspaceOverview, replicas map[string][]proto.
 	return append(local, remote.Overviews...)
 }
 
-// remoteSwarmLookup consults other nodes when no local session matches.
-func (b *Backend) remoteSwarmLookup(ctx context.Context, address string) (SwarmLookupResult, error) {
+// SwarmNodesSilentError reports cluster nodes that did not answer a
+// swarm lookup within the lookup window.
+type SwarmNodesSilentError struct {
+	Nodes  []string
+	Window time.Duration
+}
+
+func (e *SwarmNodesSilentError) Error() string {
+	noun := "node"
+	if len(e.Nodes) > 1 {
+		noun = "nodes"
+	}
+	return fmt.Sprintf("%s %s did not answer within %s", noun, strings.Join(e.Nodes, ", "), e.Window)
+}
+
+// remoteSwarmLookup consults other nodes. It returns every match the
+// nodes reported; a non-nil error alongside means the result may be
+// incomplete (e.g. a [*SwarmNodesSilentError]) or, for
+// [ErrSwarmAddressAmbiguous], that a node saw several matches.
+func (b *Backend) remoteSwarmLookup(ctx context.Context, address string) ([]SwarmLookupResult, error) {
 	cb := b.clusterBridge()
 	if cb == nil {
-		return SwarmLookupResult{}, ErrSwarmAddressNotFound
+		return nil, nil
 	}
 	matches, err := cb.SwarmLookup(ctx, address)
-	if err != nil {
-		slog.Warn("Cluster swarm lookup failed", "address", address, "error", err)
-		return SwarmLookupResult{}, ErrSwarmAddressNotFound
+	if err != nil && !errors.Is(err, ErrSwarmAddressAmbiguous) {
+		slog.Warn("Cluster swarm lookup incomplete", "address", address, "error", err)
 	}
-	switch len(matches) {
-	case 0:
-		return SwarmLookupResult{}, ErrSwarmAddressNotFound
-	case 1:
-		return matches[0], nil
-	default:
-		return SwarmLookupResult{}, ErrSwarmAddressAmbiguous
-	}
+	return matches, err
 }
 
 // LookupLocalSwarmAddress resolves address against this node only. It
