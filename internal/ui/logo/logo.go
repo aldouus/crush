@@ -30,8 +30,13 @@ type Opts struct {
 
 	// Edition, when non-empty, is centered within the top diagonal banner
 	// row, interrupting the field. It is colored with the title gradient
-	// reversed (TitleColorB -> TitleColorA).
+	// reversed (TitleColorB -> TitleColorA). Plain puts it after the
+	// wordmark instead.
 	Edition string
+
+	// Version is the build label Plain appends after the wordmark. Render
+	// takes the version as its own argument.
+	Version string
 
 	// When true, stretch a random letterform on each render. Has no effect in
 	// compact mode. Mainly for testing. In production you will want to cache
@@ -184,17 +189,36 @@ func Render(base lipgloss.Style, version string, compact bool, o Opts) string {
 }
 
 // Plain renders the word "crush" (or "hypercrush" when o.Hyper) as a single
-// gradient line. No letterforms, diagonal field, version, or Charm™ line.
+// gradient line. No letterforms, diagonal field, or Charm™ line. The
+// version and edition ride the same line when they fit, so a narrow
+// sidebar still shows which build this is.
 func Plain(base lipgloss.Style, o Opts) string {
 	name := "crush"
 	if o.Hyper {
 		name = "hypercrush"
 	}
 	out := styles.ApplyBoldForegroundGrad(base, name, o.TitleColorA, o.TitleColorB)
+	meta := plainMeta(o)
+	if meta != "" && (o.Width <= 0 || lipgloss.Width(out)+1+lipgloss.Width(meta) <= o.Width) {
+		out += " " + meta
+	}
 	if o.Width > 0 {
 		out = ansi.Truncate(out, o.Width, "")
 	}
 	return out
+}
+
+// plainMeta is the edition and version that follow the wordmark, edition
+// in the reversed title gradient and version in its own color.
+func plainMeta(o Opts) string {
+	var parts []string
+	if o.Edition != "" {
+		parts = append(parts, styles.ApplyForegroundGrad(lipgloss.NewStyle(), o.Edition, o.TitleColorB, o.TitleColorA))
+	}
+	if o.Version != "" {
+		parts = append(parts, lipgloss.NewStyle().Foreground(o.VersionColor).Render(o.Version))
+	}
+	return strings.Join(parts, " ")
 }
 
 // SmallRender renders a smaller version of the Crush logo, suitable for

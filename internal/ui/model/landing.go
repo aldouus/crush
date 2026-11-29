@@ -106,7 +106,7 @@ func (m *UI) minimalLanding(width, height int) string {
 	t := m.com.Styles
 	col := min(48, width)
 	var lines []string
-	lines = append(lines, minimalWordmark(t, col, m.com.IsHyper()), "")
+	lines = append(lines, minimalWordmark(t, col, m.com.IsHyper(), m.versionLabel()), "")
 
 	root := m.com.Workspace.WorkingDir()
 	if rel, err := filepath.Rel(m.com.Workspace.BaseDir(), root); err == nil && rel != "." {

@@ -45,8 +45,9 @@ func (g *GenericToolRenderContext) RenderTool(sty *styles.Styles, width int, opt
 	var toolParams []string
 	if sty.Minimal {
 		toolParams = toolSummaryParams(params)
-	} else if raw, err := json.Marshal(params); err == nil {
-		toolParams = []string{string(raw)}
+	} else if len(params) > 0 {
+		parsed, _ := json.Marshal(params)
+		toolParams = append(toolParams, string(parsed))
 	}
 
 	header := toolHeader(sty, opts.Status, name, cappedWidth, opts.Compact, toolParams...)

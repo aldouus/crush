@@ -156,14 +156,17 @@ func (m *UI) handleSwarmAddressClick(msg tea.MouseClickMsg) (tea.Cmd, bool) {
 }
 
 // minimalWordmark is the plain "crush" line that replaces the ASCII logo
-// in minimal mode. It uses the header logo gradient colors, not the
-// diagonal field fill.
-func minimalWordmark(t *styles.Styles, width int, hyper bool) string {
+// in minimal mode. Colors come from the header wordmark gradient, which
+// themes already customize. Edition and version ride the same line.
+func minimalWordmark(t *styles.Styles, width int, hyper bool, version string) string {
 	return logo.Plain(t.Header.LogoGradCanvas, logo.Opts{
-		TitleColorA: t.Header.LogoGradFromColor,
-		TitleColorB: t.Header.LogoGradToColor,
-		Width:       width,
-		Hyper:       hyper,
+		TitleColorA:  t.Header.LogoGradFromColor,
+		TitleColorB:  t.Header.LogoGradToColor,
+		VersionColor: t.Logo.VersionColor,
+		Width:        width,
+		Hyper:        hyper,
+		Edition:      logoEdition,
+		Version:      version,
 	})
 }
 
@@ -245,7 +248,7 @@ func (m *UI) drawSidebar(scr uv.Screen, area uv.Rectangle) {
 	}
 	sidebarLogo := m.sidebarLogo
 	if m.minimalMode {
-		sidebarLogo = minimalWordmark(t, width, m.com.IsHyper())
+		sidebarLogo = minimalWordmark(t, width, m.com.IsHyper(), m.versionLabel())
 	} else if height < logoHeightBreakpoint {
 		sidebarLogo = logo.SmallRender(m.com.Styles, width, logo.Opts{
 			Hyper: m.com.IsHyper(),

@@ -69,7 +69,7 @@ func (m *UI) drawSessionDetails(scr uv.Screen, area uv.Rectangle) {
 	title := m.renderSessionTitle(s.CompactDetails.Title, width)
 	blocks := []string{title, "", m.modelInfo(width), ""}
 	if m.minimalMode {
-		blocks = append([]string{minimalWordmark(s, width, m.com.IsHyper()), ""}, blocks...)
+		blocks = append([]string{minimalWordmark(s, width, m.com.IsHyper(), m.versionLabel()), ""}, blocks...)
 	}
 
 	detailsHeader := lipgloss.JoinVertical(
