@@ -231,6 +231,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listWorktreesStmt, err = db.PrepareContext(ctx, listWorktrees); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWorktrees: %w", err)
 	}
+	if q.markInterruptedSessionsStmt, err = db.PrepareContext(ctx, markInterruptedSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query MarkInterruptedSessions: %w", err)
+	}
 	if q.markSessionFinishedStmt, err = db.PrepareContext(ctx, markSessionFinished); err != nil {
 		return nil, fmt.Errorf("error preparing query MarkSessionFinished: %w", err)
 	}
@@ -254,6 +257,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setSessionOwnerStmt, err = db.PrepareContext(ctx, setSessionOwner); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSessionOwner: %w", err)
+	}
+	if q.setSessionStopReasonStmt, err = db.PrepareContext(ctx, setSessionStopReason); err != nil {
+		return nil, fmt.Errorf("error preparing query SetSessionStopReason: %w", err)
 	}
 	if q.setSessionSwarmIdentityStmt, err = db.PrepareContext(ctx, setSessionSwarmIdentity); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSessionSwarmIdentity: %w", err)
@@ -635,6 +641,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listWorktreesStmt: %w", cerr)
 		}
 	}
+	if q.markInterruptedSessionsStmt != nil {
+		if cerr := q.markInterruptedSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing markInterruptedSessionsStmt: %w", cerr)
+		}
+	}
 	if q.markSessionFinishedStmt != nil {
 		if cerr := q.markSessionFinishedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing markSessionFinishedStmt: %w", cerr)
@@ -673,6 +684,11 @@ func (q *Queries) Close() error {
 	if q.setSessionOwnerStmt != nil {
 		if cerr := q.setSessionOwnerStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setSessionOwnerStmt: %w", cerr)
+		}
+	}
+	if q.setSessionStopReasonStmt != nil {
+		if cerr := q.setSessionStopReasonStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setSessionStopReasonStmt: %w", cerr)
 		}
 	}
 	if q.setSessionSwarmIdentityStmt != nil {
@@ -833,6 +849,7 @@ type Queries struct {
 	listSourceIDsForSignatureStmt           *sql.Stmt
 	listUserMessagesBySessionStmt           *sql.Stmt
 	listWorktreesStmt                       *sql.Stmt
+	markInterruptedSessionsStmt             *sql.Stmt
 	markSessionFinishedStmt                 *sql.Stmt
 	markSessionSeenStmt                     *sql.Stmt
 	recordFileReadStmt                      *sql.Stmt
@@ -841,6 +858,7 @@ type Queries struct {
 	setSessionModelRefStmt                  *sql.Stmt
 	setSessionMovedToStmt                   *sql.Stmt
 	setSessionOwnerStmt                     *sql.Stmt
+	setSessionStopReasonStmt                *sql.Stmt
 	setSessionSwarmIdentityStmt             *sql.Stmt
 	setSessionWorkingDirStmt                *sql.Stmt
 	setWorktreeActiveStmt                   *sql.Stmt
@@ -926,6 +944,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSourceIDsForSignatureStmt:           q.listSourceIDsForSignatureStmt,
 		listUserMessagesBySessionStmt:           q.listUserMessagesBySessionStmt,
 		listWorktreesStmt:                       q.listWorktreesStmt,
+		markInterruptedSessionsStmt:             q.markInterruptedSessionsStmt,
 		markSessionFinishedStmt:                 q.markSessionFinishedStmt,
 		markSessionSeenStmt:                     q.markSessionSeenStmt,
 		recordFileReadStmt:                      q.recordFileReadStmt,
@@ -934,6 +953,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setSessionModelRefStmt:                  q.setSessionModelRefStmt,
 		setSessionMovedToStmt:                   q.setSessionMovedToStmt,
 		setSessionOwnerStmt:                     q.setSessionOwnerStmt,
+		setSessionStopReasonStmt:                q.setSessionStopReasonStmt,
 		setSessionSwarmIdentityStmt:             q.setSessionSwarmIdentityStmt,
 		setSessionWorkingDirStmt:                q.setSessionWorkingDirStmt,
 		setWorktreeActiveStmt:                   q.setWorktreeActiveStmt,

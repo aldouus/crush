@@ -76,7 +76,26 @@ func (i Identity) String() string {
 	if i.Color == "" && i.Animal == "" {
 		return ""
 	}
-	return i.Color + "-" + i.Animal
+	return NormalizeName(i.Color) + "-" + NormalizeName(i.Animal)
+}
+
+// NormalizeName lowercases a color or animal name and replaces runs of
+// whitespace with hyphens, so multi-word animals ("crane fly") render
+// as a single address token ("crane-fly").
+func NormalizeName(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(s)), "-")
+}
+
+// AnimalVariants returns the stored spellings an address animal may
+// match: the hyphenated form and, when it differs, the spaced form used
+// by animal names that contain spaces.
+func AnimalVariants(animal string) []string {
+	norm := NormalizeName(animal)
+	spaced := strings.ReplaceAll(norm, "-", " ")
+	if spaced == norm {
+		return []string{norm}
+	}
+	return []string{norm, spaced}
 }
 
 // Assign derives a stable Identity from a session id using the given
@@ -169,10 +188,16 @@ func ParseAddress(s string) (Address, bool) {
 	if raw == "" {
 		return Address{}, false
 	}
-	lower := strings.ToLower(raw)
+	lower := NormalizeName(raw)
 	// Canonical UUID shape or bare 32-hex → raw session id.
 	if isUUIDShape(lower) {
 		return Address{Raw: raw, SessionID: lower}, true
+	}
+	// Spaces are accepted inside a multi-word animal ("lime-crane fly"),
+	// but the input must already be hyphen-delimited: otherwise free
+	// text like "not an address" would parse as a color-animal.
+	if !strings.Contains(raw, "-") {
+		return Address{}, false
 	}
 	parts := strings.Split(lower, "-")
 	if len(parts) < 2 {
@@ -199,7 +224,7 @@ func ParseAddress(s string) (Address, bool) {
 // lookup path — live workspaces, detached-root peeks, and post-attach
 // re-verification — filters identically and cannot silently drift.
 func (a Address) MatchesColorAnimal(color, animal, sessionID string) bool {
-	if !strings.EqualFold(color, a.Color) || !strings.EqualFold(animal, a.Animal) {
+	if NormalizeName(color) != NormalizeName(a.Color) || NormalizeName(animal) != NormalizeName(a.Animal) {
 		return false
 	}
 	if a.ShortHash != "" && !strings.EqualFold(ShortHash(sessionID), a.ShortHash) {

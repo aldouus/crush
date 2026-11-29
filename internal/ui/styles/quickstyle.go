@@ -54,6 +54,9 @@ type QuickStyleOpts struct {
 	Success           color.Color
 	SuccessMoreSubtle color.Color
 	SuccessMostSubtle color.Color
+	// Scheduled marks sessions with an active loop or cron wake-up.
+	// Default: primary (purple in the charmtone themes).
+	Scheduled color.Color
 
 	// Diff view. Add/remove get a foreground (line number + symbol), an
 	// emphasis background (line-number gutter) and a body background (code).
@@ -816,6 +819,7 @@ func QuickStyle(o QuickStyleOpts) Styles {
 	s.Resource.StatusText = lipgloss.NewStyle().Foreground(o.FgMostSubtle)
 	s.Resource.OfflineIcon = lipgloss.NewStyle().Foreground(o.BgMostVisible).SetString("●")
 	s.Resource.BusyIcon = s.Resource.OfflineIcon.Foreground(o.Busy)
+	s.Resource.ScheduledIcon = s.Resource.OfflineIcon.Foreground(orColor(o.Scheduled, o.Primary))
 	s.Resource.ErrorIcon = s.Resource.OfflineIcon.Foreground(o.Destructive)
 	s.Resource.WarningIcon = s.Resource.OfflineIcon.Foreground(o.Warning)
 	s.Resource.OnlineIcon = s.Resource.OfflineIcon.Foreground(o.SuccessMostSubtle)

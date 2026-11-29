@@ -32,3 +32,33 @@ func TestRenderClusterDashboard(t *testing.T) {
 	require.Contains(t, out, "no heartbeat yet")
 	require.Contains(t, out, "█████░░░░░  50%")
 }
+
+func TestRenderClusterDashboardScheduled(t *testing.T) {
+	t.Parallel()
+	sty := themes.CharmtonePantera()
+	com := &common.Common{Styles: &sty}
+	rows := []cluster.NodeDashboard{{
+		Member: cluster.Member{Name: "laptop"}, Self: true, Online: true,
+		Stats: &cluster.NodeStats{
+			Jobs: []cluster.NodeJob{{SessionID: "both", Title: "Busy and scheduled", WorkspaceRoot: "/p"}},
+			Scheduled: []cluster.NodeJob{
+				{SessionID: "both", Title: "Busy and scheduled", WorkspaceRoot: "/p"},
+				{SessionID: "idle", Title: "Nightly report", WorkspaceRoot: "/p"},
+			},
+		},
+	}}
+	lines := RenderClusterDashboard(rows, 100, com)
+	out := ansi.Strip(strings.Join(lines, "\n"))
+	require.Contains(t, out, "1 running jobs · 1 scheduled")
+	require.Equal(t, 1, strings.Count(out, "Busy and scheduled"), "running overrides scheduled")
+	require.Less(t, strings.Index(out, "Busy and scheduled"), strings.Index(out, "Nightly report"))
+	for _, l := range lines {
+		if strings.Contains(l, "Nightly report") {
+			require.Contains(t, l, sty.Resource.ScheduledIcon.String())
+		}
+	}
+
+	rows[0].Stats.Scheduled = nil
+	out = ansi.Strip(strings.Join(RenderClusterDashboard(rows, 100, com), "\n"))
+	require.NotContains(t, out, "· 1 scheduled")
+}

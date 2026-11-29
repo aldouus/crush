@@ -1150,6 +1150,111 @@ const docTemplate = `{
                 "x-crush-scope": "never"
             }
         },
+        "/schedules": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "schedules"
+                ],
+                "summary": "List scheduled wake-ups",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/schedule.Job"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                },
+                "x-crush-scope": "never"
+            }
+        },
+        "/schedules/{jid}": {
+            "delete": {
+                "tags": [
+                    "schedules"
+                ],
+                "summary": "Delete scheduled wake-up",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Schedule ID",
+                        "name": "jid",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                },
+                "x-crush-scope": "never"
+            }
+        },
+        "/schedules/{jid}/pause": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "schedules"
+                ],
+                "summary": "Pause or resume scheduled wake-up",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Schedule ID",
+                        "name": "jid",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Pause state",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/proto.SchedulePause"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/proto.Error"
+                        }
+                    }
+                },
+                "x-crush-scope": "never"
+            }
+        },
         "/session-bundle": {
             "post": {
                 "consumes": [
@@ -7253,6 +7358,13 @@ const docTemplate = `{
                 "sampled_at": {
                     "type": "string"
                 },
+                "scheduled": {
+                    "description": "Scheduled lists idle sessions with an active loop or cron job.\nSessions in Jobs are never repeated here.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/cluster.NodeJob"
+                    }
+                },
                 "sessions": {
                     "type": "integer"
                 },
@@ -9039,6 +9151,10 @@ const docTemplate = `{
                 "root": {
                     "type": "string"
                 },
+                "scheduled": {
+                    "description": "Scheduled is true when the session has an active loop or cron job.",
+                    "type": "boolean"
+                },
                 "title": {
                     "type": "string"
                 },
@@ -9355,6 +9471,13 @@ const docTemplate = `{
                 "backup_path": {
                     "type": "string"
                 },
+                "installs": {
+                    "description": "Installs are dependency installs started (or skipped) on the\ndestination for package dirs whose node_modules was not copied.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/transfer.Install"
+                    }
+                },
                 "plan": {
                     "$ref": "#/definitions/transfer.Plan"
                 },
@@ -9378,14 +9501,26 @@ const docTemplate = `{
         "proto.NodeSearchHistoryParams": {
             "type": "object",
             "properties": {
+                "exclude_archived": {
+                    "description": "ExcludeArchived drops hits from archived sessions.",
+                    "type": "boolean"
+                },
                 "limit": {
                     "type": "integer"
                 },
                 "query": {
                     "type": "string"
                 },
+                "root": {
+                    "description": "Root, when set, limits the search to workspaces rooted at Root.",
+                    "type": "string"
+                },
                 "scope": {
                     "type": "string"
+                },
+                "semantic": {
+                    "description": "Semantic overrides the hybrid_search default (nil = config).",
+                    "type": "boolean"
                 }
             }
         },
@@ -9801,11 +9936,23 @@ const docTemplate = `{
                 }
             }
         },
+        "proto.SchedulePause": {
+            "type": "object",
+            "properties": {
+                "paused": {
+                    "type": "boolean"
+                }
+            }
+        },
         "proto.SearchHistoryParams": {
             "type": "object",
             "properties": {
                 "all_workspaces": {
                     "description": "AllWorkspaces opts into cross-workspace fan-out: when true the\nbackend also searches every other known workspace (attached and\nregistry-detached) and merges the results. When false (the\ndefault) only the requested workspace is searched — the fast path.",
+                    "type": "boolean"
+                },
+                "exclude_archived": {
+                    "description": "ExcludeArchived drops hits from archived sessions (default: keep\nthem). Honored by the cross-workspace search.",
                     "type": "boolean"
                 },
                 "limit": {
@@ -10158,6 +10305,14 @@ const docTemplate = `{
                 },
                 "replica_reason": {
                     "description": "ReplicaReason explains a ReadOnly replica, e.g. \"owner unreachable:\ncontext deadline exceeded\". OwnerUnreachableSince is when this node\nstarted failing to reach the owner (unix ms; 0 if unknown).",
+                    "type": "string"
+                },
+                "scheduled": {
+                    "description": "Scheduled is true when the session has at least one active (not\npaused) loop or cron wake-up on the node that owns it.",
+                    "type": "boolean"
+                },
+                "stop_reason": {
+                    "description": "StopReason is how the session's most recent turn ended (see\nsession.StopReason): \"\", running, completed, user_canceled, error,\nor interrupted.",
                     "type": "string"
                 },
                 "title": {
@@ -10543,6 +10698,65 @@ const docTemplate = `{
                 }
             }
         },
+        "schedule.Job": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "cron": {
+                    "type": "string"
+                },
+                "every": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/schedule.Kind"
+                },
+                "last_run": {
+                    "type": "string"
+                },
+                "max_runs": {
+                    "type": "integer"
+                },
+                "next_run": {
+                    "type": "string"
+                },
+                "paused": {
+                    "type": "boolean"
+                },
+                "permission_policy": {
+                    "description": "PermissionPolicy is the turn permission policy captured when the\njob was created, so headless deny-mode callers stay denied.",
+                    "type": "string"
+                },
+                "prompt": {
+                    "type": "string"
+                },
+                "runs": {
+                    "type": "integer"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "workspace_root": {
+                    "type": "string"
+                }
+            }
+        },
+        "schedule.Kind": {
+            "type": "string",
+            "enum": [
+                "loop",
+                "cron"
+            ],
+            "x-enum-varnames": [
+                "KindLoop",
+                "KindCron"
+            ]
+        },
         "server.CreateWorktreeRequest": {
             "type": "object",
             "properties": {
@@ -10601,6 +10815,27 @@ const docTemplate = `{
                 "ConflictBackup",
                 "ConflictKeep"
             ]
+        },
+        "transfer.Install": {
+            "type": "object",
+            "properties": {
+                "dir": {
+                    "description": "Dir is the package directory relative to the project root (\".\"\nfor the root itself).",
+                    "type": "string"
+                },
+                "error": {
+                    "description": "Error explains a skipped or failed install.",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is \"started\", \"skipped\" (tool not on PATH), \"ok\" or \"failed\".",
+                    "type": "string"
+                },
+                "tool": {
+                    "description": "Tool is \"bun\" or \"npm\".",
+                    "type": "string"
+                }
+            }
         },
         "transfer.Plan": {
             "type": "string",

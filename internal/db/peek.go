@@ -149,6 +149,8 @@ type PeekedSession struct {
 	// OwnerNode is the cluster node that owns the session ("" = this
 	// database's node).
 	OwnerNode string
+	// StopReason is the raw stop_reason column ("" when absent).
+	StopReason string
 }
 
 // Unread reports whether the session finished a run more recently than it
@@ -172,6 +174,16 @@ func (p PeekedSession) Unread() bool {
 // whatever columns exist, with missing values defaulted to zero. A missing
 // database file yields an empty slice and no error.
 func PeekSessions(ctx context.Context, dataDir string) ([]PeekedSession, error) {
+	return peekSessions(ctx, dataDir, false)
+}
+
+// PeekSessionsWithArchived is [PeekSessions] including archived
+// sessions (flagged by [PeekedSession.Archived]).
+func PeekSessionsWithArchived(ctx context.Context, dataDir string) ([]PeekedSession, error) {
+	return peekSessions(ctx, dataDir, true)
+}
+
+func peekSessions(ctx context.Context, dataDir string, withArchived bool) ([]PeekedSession, error) {
 	dbPath := filepath.Join(dataDir, "crush.db")
 	if _, err := os.Stat(dbPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -215,6 +227,7 @@ SELECT
     %s,
     %s,
     %s,
+    %s,
     %s
 FROM sessions
 WHERE parent_session_id IS NULL
@@ -228,7 +241,8 @@ ORDER BY updated_at DESC`,
 		sel("animal", "''"),
 		sel("favorite", "0"),
 		sel("owner_node", "''"),
-		archivedFilter(cols),
+		sel("stop_reason", "''"),
+		archivedFilter(cols, withArchived),
 	)
 
 	rows, err := conn.QueryContext(ctx, query)
@@ -249,6 +263,7 @@ ORDER BY updated_at DESC`,
 			animal     sql.NullString
 			favorite   sql.NullInt64
 			owner      sql.NullString
+			stop       sql.NullString
 		)
 		if err := rows.Scan(
 			&p.ID,
@@ -263,11 +278,13 @@ ORDER BY updated_at DESC`,
 			&animal,
 			&favorite,
 			&owner,
+			&stop,
 		); err != nil {
 			return nil, err
 		}
 		p.WorkingDir = workingDir.String
 		p.OwnerNode = owner.String
+		p.StopReason = stop.String
 		p.LastFinishedAt = finished.Int64
 		p.LastSeenAt = seen.Int64
 		p.Archived = archived.Valid && archived.Int64 != 0
@@ -292,8 +309,8 @@ func archivedProjection(cols map[string]bool) string {
 }
 
 // archivedFilter excludes archived sessions when the column exists.
-func archivedFilter(cols map[string]bool) string {
-	if cols["archived_at"] {
+func archivedFilter(cols map[string]bool, withArchived bool) string {
+	if cols["archived_at"] && !withArchived {
 		return "archived_at IS NULL"
 	}
 	return "1=1"

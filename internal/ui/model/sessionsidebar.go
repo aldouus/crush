@@ -60,7 +60,7 @@ const (
 	// with per-workspace headers.
 	sidebarModeSessions sidebarViewMode = iota
 	// sidebarModeInbox is a flat, cross-workspace view sectioned by status
-	// (Running, Unread, Read) with a per-row workspace tag and no
+	// (Running, Scheduled, Unread, Read) with a per-row workspace tag and no
 	// workspace grouping.
 	sidebarModeInbox
 )
@@ -369,15 +369,15 @@ func (s *SessionsSidebar) title() string {
 // sidebar shows. Definitions:
 //   - Working: sessions with an in-flight agent turn (IsBusy) — the SAME
 //     signal the busy tier in sortSessions and the row busy dot use.
-//   - Ready: sessions waiting for review, i.e. Unread AND NOT busy. This
-//     matches exactly the sessions renderSessionRow shows a green dot for
-//     (the green OnlineIcon is drawn only for Unread, non-busy rows), so
+//   - Ready: sessions waiting for review, i.e. Unread AND NOT busy AND NOT
+//     scheduled. This matches exactly the sessions renderSessionRow shows a
+//     green dot for (a scheduled row shows the purple dot instead), so
 //     Ready == the number of visible green dots.
 //   - Total: all visible (non-archived) sessions, INCLUDING any collapsed
 //     under a workspace's "…N more" overflow row.
 //
-// Ready is NOT Total-minus-Working: read-idle sessions (read, not busy)
-// count toward Total but are neither Ready nor Working, so
+// Ready is NOT Total-minus-Working: read-idle and scheduled (not busy)
+// sessions count toward Total but are neither Ready nor Working, so
 // Ready+Working <= Total.
 //
 // Empty workspaces contribute nothing (consistent with hidden headers).
@@ -434,7 +434,7 @@ func (s *SessionsSidebar) workspaceCounts(q string, wi int) SessionCounts {
 				c.Working++
 			case sessionReady(sess):
 				// Ready == waiting-for-review == the green dot in
-				// renderSessionRow (Unread and not busy).
+				// renderSessionRow (Unread, not busy, not scheduled).
 				c.Ready++
 			}
 		}
@@ -485,7 +485,8 @@ func (s *SessionsSidebar) SetActiveSession(id string) {
 // the most relevant sessions above the per-workspace overflow cap, so a
 // busy/unread session must not sink below an old-but-recently-updated one.
 //
-// Sort key: active first, then busy, then unread, then UpdatedAt desc.
+// Sort key: active first, then busy, then scheduled, then unread, then
+// UpdatedAt desc, matching the inbox's Running > Scheduled > Unread order.
 func (s *SessionsSidebar) sortSessions() {
 	for wi := range s.overviews {
 		s.sortWorkspaceSessions(wi)
@@ -508,6 +509,11 @@ func (s *SessionsSidebar) sortWorkspaceSessions(wi int) {
 			}
 			if a.IsBusy != b.IsBusy {
 				return a.IsBusy
+			}
+			if !a.IsBusy && a.Scheduled != b.Scheduled {
+				// Running overrides scheduled, so the tier only splits
+				// idle sessions.
+				return a.Scheduled
 			}
 			if a.Unread != b.Unread {
 				return a.Unread
@@ -546,7 +552,8 @@ func (s *SessionsSidebar) clampCursor() {
 // rebuildInboxRows projects a FLAT, cross-workspace list sectioned by
 // status. Section order (highest priority first): Blocked (waiting on a
 // permission/question prompt), Favorite (pinned by the user), then Running
-// (busy), Unread (unread, not busy), and Read (everything else). Each
+// (busy), Scheduled (an active loop or cron wake-up, not busy), Unread
+// (unread, not busy), and Read (everything else). Each
 // session lands in exactly one section by that priority, so a favorited or
 // blocked session sticks to the top regardless of its busy/unread state.
 // Each section is sorted by UpdatedAt descending. There are no workspace
@@ -587,6 +594,8 @@ func (s *SessionsSidebar) collectInboxRefs(q string, wi int, buckets *[inboxSect
 			sec = inboxFavorite
 		case sess.IsBusy:
 			sec = inboxRunning
+		case sess.Scheduled:
+			sec = inboxScheduled
 		case sess.Unread:
 			sec = inboxUnread
 		}
@@ -662,12 +671,13 @@ const (
 	inboxBlocked = iota
 	inboxFavorite
 	inboxRunning
+	inboxScheduled
 	inboxUnread
 	inboxRead
 	inboxSectionCount
 )
 
-var inboxSectionLabels = [inboxSectionCount]string{"Blocked", "Favorite", "Running", "Unread", "Read"}
+var inboxSectionLabels = [inboxSectionCount]string{"Blocked", "Favorite", "Running", "Scheduled", "Unread", "Read"}
 
 // inboxRef locates one inbox session row; upd is its UpdatedAt.
 type inboxRef struct {
@@ -1526,8 +1536,9 @@ func (s *SessionsSidebar) ClickToActivate(localY, height int) (activatable, move
 // title: a green-dot "ready" line, a yellow-dot "working" line, and a plain
 // "total" line. The yellow BusyIcon matches the row busy dot exactly, and
 // the green OnlineIcon matches the row unread dot: "ready" counts exactly
-// the sessions renderSessionRow draws a green dot for (Unread and not busy),
-// so the ready count equals the number of visible green dots.
+// the sessions renderSessionRow draws a green dot for (Unread, not busy,
+// not scheduled), so the ready count equals the number of visible green
+// dots.
 func (s *SessionsSidebar) summaryLines(width int) []string {
 	t := s.com.Styles
 	c := s.SessionCounts()
@@ -1641,9 +1652,10 @@ func (s *SessionsSidebar) renderWorkspaceRow(t *styles.Styles, ws proto.Workspac
 }
 
 func (s *SessionsSidebar) renderSessionRow(t *styles.Styles, sess proto.SessionOverview, width int, selected, focused, marked bool, tag string, ranks map[int64]int) string {
-	// Status glyph: pending-prompt dot (red), busy dot (yellow), unread
-	// dot (green), or blank. Pending outranks busy because a session
-	// blocked on a permission/question prompt is almost always ALSO busy
+	// Status glyph: pending-prompt dot (red), busy dot (yellow), scheduled
+	// dot (purple), unread dot (green), or blank. Pending outranks busy
+	// because a session blocked on a permission/question prompt is almost
+	// always ALSO busy
 	// (its agent run is still in-flight while Request blocks); if busy
 	// won, the red dot would never show for the case it exists to flag.
 	// Pending is the actionable "needs you now" state, so it takes the
@@ -1657,11 +1669,13 @@ func (s *SessionsSidebar) renderSessionRow(t *styles.Styles, sess proto.SessionO
 		statusStyle = t.Resource.ErrorIcon
 	case sess.IsBusy:
 		statusStyle = t.Resource.BusyIcon
+	case sess.Scheduled:
+		statusStyle = t.Resource.ScheduledIcon
 	case sess.Unread:
 		statusStyle = t.Resource.OnlineIcon
 	}
 	marker := " "
-	if !s.minimal && (pending || sess.IsBusy || sess.Unread) {
+	if !s.minimal && (pending || sess.IsBusy || sess.Scheduled || sess.Unread) {
 		marker = statusStyle.String()
 	}
 	if marked {

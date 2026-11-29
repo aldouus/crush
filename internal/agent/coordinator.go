@@ -1201,6 +1201,15 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 		))
 		allTools = append(allTools, tools.NewWorkspaceLookupTool(swarmBackend))
 		allTools = append(allTools, tools.NewRenameSessionTool(swarmBackend))
+		if sb, ok := swarmBackend.(tools.ScheduleBackend); ok {
+			allTools = append(allTools,
+				tools.NewLoopTool(sb, swarmWorkspaceID),
+				tools.NewCronTool(sb, swarmWorkspaceID),
+			)
+		}
+		if sb, ok := swarmBackend.(tools.SessionControlBackend); ok {
+			allTools = append(allTools, tools.NewSessionTool(sb, c.sessions))
+		}
 		// The cluster tool is gated per turn on cluster membership, so
 		// it appears and disappears as this server joins or leaves.
 		if cb, ok := swarmBackend.(tools.ClusterBackend); ok {
@@ -1890,6 +1899,14 @@ func (c *coordinator) PromoteNextQueuedToBTW(sessionID string) bool {
 
 func (c *coordinator) CancelToolCalls(sessionID string) int {
 	return c.currentAgent.CancelToolCalls(sessionID)
+}
+
+// RunningTools lists the tool calls currently executing in sessionID.
+func (c *coordinator) RunningTools(sessionID string) []RunningTool {
+	if ra, ok := c.currentAgent.(interface{ RunningTools(string) []RunningTool }); ok {
+		return ra.RunningTools(sessionID)
+	}
+	return nil
 }
 
 func (c *coordinator) IsBusy() bool {

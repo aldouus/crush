@@ -272,6 +272,13 @@ type SessionOverview struct {
 	// started failing to reach the owner (unix ms; 0 if unknown).
 	ReplicaReason         string `json:"replica_reason,omitempty"`
 	OwnerUnreachableSince int64  `json:"owner_unreachable_since,omitempty"`
+	// StopReason is how the session's most recent turn ended (see
+	// session.StopReason): "", running, completed, user_canceled, error,
+	// or interrupted.
+	StopReason string `json:"stop_reason,omitempty"`
+	// Scheduled is true when the session has at least one active (not
+	// paused) loop or cron wake-up on the node that owns it.
+	Scheduled bool `json:"scheduled,omitempty"`
 }
 
 // WorkspaceOverview groups a workspace's sessions for the picker. Attached
@@ -345,6 +352,9 @@ type SearchHistoryParams struct {
 	// fetch, so a message offset would not align to session boundaries).
 	// It is currently ignored by the backend.
 	Offset int `json:"offset,omitempty"`
+	// ExcludeArchived drops hits from archived sessions (default: keep
+	// them). Honored by the cross-workspace search.
+	ExcludeArchived bool `json:"exclude_archived,omitempty"`
 }
 
 // SessionHit is one per-session search result: the search collapses the
@@ -641,4 +651,10 @@ type SessionBatchRequest struct {
 // SessionBatchResult lists the targets that failed, by session ID.
 type SessionBatchResult struct {
 	Failed map[string]string `json:"failed,omitempty"`
+}
+
+// SchedulePause is the request body for pausing or resuming a scheduled
+// wake-up.
+type SchedulePause struct {
+	Paused bool `json:"paused"`
 }

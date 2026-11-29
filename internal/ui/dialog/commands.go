@@ -530,6 +530,8 @@ func (c *Commands) defaultCommands() []*CommandItem {
 		commands = append(commands, NewCommandItem(c.com.Styles, "snapshots", "View Snapshots", "", ActionOpenSnapshotsDialog{SessionID: c.sessionID}))
 	}
 
+	commands = append(commands, NewCommandItem(c.com.Styles, "schedules", "Scheduled Wake-ups", "", ActionOpenDialog{DialogID: SchedulesID}))
+
 	// Add milestones command if there's an active session.
 	if c.hasSession {
 		commands = append(commands, NewCommandItem(c.com.Styles, "milestones", "View Milestones", "ctrl+q", ActionOpenDialog{DialogID: MilestonesID}))

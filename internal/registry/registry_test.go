@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -98,4 +99,35 @@ func TestStore_ListCacheSeesExternalAppends(t *testing.T) {
 	got, err = s.List()
 	require.NoError(t, err)
 	require.Equal(t, []string{"/c", "/b", "/a"}, []string{got[0].Root, got[1].Root, got[2].Root})
+}
+
+func TestStore_CanonicalizesSymlinkedRoots(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	require.NoError(t, os.MkdirAll(filepath.Join(realDir, "proj", ".crush"), 0o755))
+	link := filepath.Join(base, "link")
+	require.NoError(t, os.Symlink(realDir, link))
+	canonRoot, err := filepath.EvalSymlinks(filepath.Join(realDir, "proj"))
+	require.NoError(t, err)
+
+	s := NewWithPath(filepath.Join(t.TempDir(), "workspaces.jsonl"))
+	require.NoError(t, s.Add(Entry{Root: filepath.Join(link, "proj"), DataDir: filepath.Join(link, "proj", ".crush"), LastUsed: 1}))
+	require.NoError(t, s.Add(Entry{Root: canonRoot, DataDir: filepath.Join(canonRoot, ".crush"), LastUsed: 2}))
+
+	entries, err := s.List()
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, canonRoot, entries[0].Root)
+	require.Equal(t, filepath.Join(canonRoot, ".crush"), entries[0].DataDir)
+}
+
+func TestCanonicalPath_MissingLeaf(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	link := filepath.Join(base, "link")
+	require.NoError(t, os.Symlink(base, link))
+	resolvedBase, err := filepath.EvalSymlinks(base)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(resolvedBase, "missing", "x"), CanonicalPath(filepath.Join(link, "missing", "x")))
 }

@@ -271,6 +271,13 @@ definitions:
         type: string
       sampled_at:
         type: string
+      scheduled:
+        description: |-
+          Scheduled lists idle sessions with an active loop or cron job.
+          Sessions in Jobs are never repeated here.
+        items:
+          $ref: '#/definitions/cluster.NodeJob'
+        type: array
       sessions:
         type: integer
       uptime_seconds:
@@ -1613,6 +1620,10 @@ definitions:
         type: string
       root:
         type: string
+      scheduled:
+        description: Scheduled is true when the session has an active loop or cron
+          job.
+        type: boolean
       title:
         type: string
       unread:
@@ -1843,6 +1854,13 @@ definitions:
     properties:
       backup_path:
         type: string
+      installs:
+        description: |-
+          Installs are dependency installs started (or skipped) on the
+          destination for package dirs whose node_modules was not copied.
+        items:
+          $ref: '#/definitions/transfer.Install'
+        type: array
       plan:
         $ref: '#/definitions/transfer.Plan'
       resumed:
@@ -1858,12 +1876,21 @@ definitions:
     type: object
   proto.NodeSearchHistoryParams:
     properties:
+      exclude_archived:
+        description: ExcludeArchived drops hits from archived sessions.
+        type: boolean
       limit:
         type: integer
       query:
         type: string
+      root:
+        description: Root, when set, limits the search to workspaces rooted at Root.
+        type: string
       scope:
         type: string
+      semantic:
+        description: Semantic overrides the hybrid_search default (nil = config).
+        type: boolean
     type: object
   proto.NodeSearchHistoryResult:
     properties:
@@ -2141,6 +2168,11 @@ definitions:
       result:
         $ref: '#/definitions/proto.SkillReadResult'
     type: object
+  proto.SchedulePause:
+    properties:
+      paused:
+        type: boolean
+    type: object
   proto.SearchHistoryParams:
     properties:
       all_workspaces:
@@ -2149,6 +2181,11 @@ definitions:
           backend also searches every other known workspace (attached and
           registry-detached) and merges the results. When false (the
           default) only the requested workspace is searched — the fast path.
+        type: boolean
+      exclude_archived:
+        description: |-
+          ExcludeArchived drops hits from archived sessions (default: keep
+          them). Honored by the cross-workspace search.
         type: boolean
       limit:
         type: integer
@@ -2428,6 +2465,17 @@ definitions:
           context deadline exceeded". OwnerUnreachableSince is when this node
           started failing to reach the owner (unix ms; 0 if unknown).
         type: string
+      scheduled:
+        description: |-
+          Scheduled is true when the session has at least one active (not
+          paused) loop or cron wake-up on the node that owns it.
+        type: boolean
+      stop_reason:
+        description: |-
+          StopReason is how the session's most recent turn ended (see
+          session.StopReason): "", running, completed, user_canceled, error,
+          or interrupted.
+        type: string
       title:
         type: string
       unread:
@@ -2706,6 +2754,48 @@ definitions:
           $ref: '#/definitions/proto.WorkspaceRoot'
         type: array
     type: object
+  schedule.Job:
+    properties:
+      created_at:
+        type: string
+      cron:
+        type: string
+      every:
+        type: string
+      id:
+        type: string
+      kind:
+        $ref: '#/definitions/schedule.Kind'
+      last_run:
+        type: string
+      max_runs:
+        type: integer
+      next_run:
+        type: string
+      paused:
+        type: boolean
+      permission_policy:
+        description: |-
+          PermissionPolicy is the turn permission policy captured when the
+          job was created, so headless deny-mode callers stay denied.
+        type: string
+      prompt:
+        type: string
+      runs:
+        type: integer
+      session_id:
+        type: string
+      workspace_root:
+        type: string
+    type: object
+  schedule.Kind:
+    enum:
+    - loop
+    - cron
+    type: string
+    x-enum-varnames:
+    - KindLoop
+    - KindCron
   server.CreateWorktreeRequest:
     properties:
       from_snapshot_id:
@@ -2751,6 +2841,23 @@ definitions:
     - ConflictRefuse
     - ConflictBackup
     - ConflictKeep
+  transfer.Install:
+    properties:
+      dir:
+        description: |-
+          Dir is the package directory relative to the project root ("."
+          for the root itself).
+        type: string
+      error:
+        description: Error explains a skipped or failed install.
+        type: string
+      status:
+        description: Status is "started", "skipped" (tool not on PATH), "ok" or "failed".
+        type: string
+      tool:
+        description: Tool is "bun" or "npm".
+        type: string
+    type: object
   transfer.Plan:
     enum:
     - fresh
@@ -3529,6 +3636,75 @@ paths:
       summary: Serve drifted sessions
       tags:
       - replication
+      x-crush-scope: never
+  /schedules:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/schedule.Job'
+            type: array
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/proto.Error'
+      summary: List scheduled wake-ups
+      tags:
+      - schedules
+      x-crush-scope: never
+  /schedules/{jid}:
+    delete:
+      parameters:
+      - description: Schedule ID
+        in: path
+        name: jid
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/proto.Error'
+      summary: Delete scheduled wake-up
+      tags:
+      - schedules
+      x-crush-scope: never
+  /schedules/{jid}/pause:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Schedule ID
+        in: path
+        name: jid
+        required: true
+        type: string
+      - description: Pause state
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/proto.SchedulePause'
+      responses:
+        "200":
+          description: OK
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/proto.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/proto.Error'
+      summary: Pause or resume scheduled wake-up
+      tags:
+      - schedules
       x-crush-scope: never
   /session-bundle:
     post:

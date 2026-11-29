@@ -151,6 +151,9 @@ func (b *Backend) MoveSession(ctx context.Context, req proto.MoveSessionRequest)
 		Git:            git,
 		WasBusy:        wasBusy,
 	}
+	if pre.Plan != transfer.PlanDBOnly {
+		manifest.InstallDirs = transfer.ExcludedPackageDirs(ctx, root, transfer.TreeOptions{DataDirRel: manifest.DataDirRel, Excludes: transfer.DefaultExcludes})
+	}
 	pr, pw := io.Pipe()
 	go func() {
 		pw.CloseWithError(transfer.Export(ctx, pw, transfer.ExportParams{
@@ -196,6 +199,7 @@ func (b *Backend) MoveSession(ctx context.Context, req proto.MoveSessionRequest)
 		Plan:           pre.Plan,
 		BackupPath:     res.BackupPath,
 		Resumed:        res.Resumed,
+		Installs:       res.Installs,
 	}, nil
 }
 
@@ -346,6 +350,9 @@ func (b *Backend) ImportTransfer(ctx context.Context, r io.Reader, plan transfer
 			out.Resumed = true
 		}
 	}
+	if res.Plan != transfer.PlanDBOnly && len(m.InstallDirs) > 0 {
+		out.Installs = startInstalls(root, m.InstallDirs)
+	}
 	slog.Info("Session received", "session", m.SessionID, "from", m.SourceNodeName, "plan", res.Plan)
 	return out, nil
 }
@@ -493,4 +500,38 @@ func (s *incomingSteps) finishStep() {
 func (s *incomingSteps) end() {
 	s.finishStep()
 	s.b.incoming.end(s.key)
+}
+
+// installTimeout bounds one background dependency install.
+const installTimeout = 30 * time.Minute
+
+// startInstalls reinstalls dependencies for package dirs whose
+// node_modules was not shipped. Installs run in the background; their
+// outcome is logged and never fails the move.
+func startInstalls(root string, dirs []string) []transfer.Install {
+	plan := transfer.PlanInstalls(root, dirs, nil)
+	for _, in := range plan {
+		if in.Status != "started" {
+			slog.Warn("Skipping dependency install after move", "root", root, "dir", in.Dir, "tool", in.Tool, "reason", in.Error)
+			continue
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), installTimeout)
+			defer cancel()
+			out, err := transfer.RunInstall(ctx, root, in)
+			if err != nil {
+				slog.Warn("Dependency install after move failed", "root", root, "dir", in.Dir, "tool", in.Tool, "error", err, "output", tail(out, 2000))
+				return
+			}
+			slog.Info("Dependency install after move finished", "root", root, "dir", in.Dir, "tool", in.Tool)
+		}()
+	}
+	return plan
+}
+
+func tail(b []byte, n int) string {
+	if len(b) > n {
+		b = b[len(b)-n:]
+	}
+	return string(b)
 }

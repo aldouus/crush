@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/taigrr/crush/internal/historysearch"
 	"github.com/taigrr/crush/internal/message"
 	"github.com/taigrr/crush/internal/proto"
+	"github.com/taigrr/crush/internal/registry"
 	"github.com/taigrr/crush/internal/session"
 )
 
@@ -89,14 +89,14 @@ func (b *Backend) knownWorkspaces(hideTemp bool) ([]knownWorkspace, error) {
 		k := knownWorkspace{Root: ws.resolvedPath, LastUsed: lastUsed[ws.resolvedPath], ws: ws}
 		if ws.Cfg != nil {
 			k.DataDir = ws.Cfg.Config().Options.DataDirectory
-			seenData[filepath.Clean(k.DataDir)] = true
+			seenData[pathKey(k.DataDir)] = true
 		}
 		seen[k.Root] = true
 		out = append(out, k)
 	}
 	slices.SortFunc(out, func(a, b knownWorkspace) int { return strings.Compare(a.Root, b.Root) })
 	for _, e := range entries {
-		dd := filepath.Clean(e.DataDir)
+		dd := pathKey(e.DataDir)
 		if seen[e.Root] || seenData[dd] {
 			continue
 		}
@@ -120,8 +120,9 @@ func (b *Backend) knownRoot(root string) (knownWorkspace, error) {
 	if err != nil {
 		return knownWorkspace{}, err
 	}
+	canon := registry.CanonicalPath(root)
 	for _, k := range known {
-		if k.Root == root {
+		if k.Root == root || k.Root == canon {
 			return k, nil
 		}
 	}
@@ -133,11 +134,11 @@ func (b *Backend) knownRoot(root string) (knownWorkspace, error) {
 			return knownWorkspace{}, fmt.Errorf("failed to list workspace registry: %w", err)
 		}
 		for _, e := range entries {
-			if e.Root != root {
+			if e.Root != root && e.Root != canon {
 				continue
 			}
 			for _, k := range known {
-				if k.ws != nil && filepath.Clean(k.DataDir) == filepath.Clean(e.DataDir) {
+				if k.ws != nil && pathKey(k.DataDir) == pathKey(e.DataDir) {
 					return k, nil
 				}
 			}
@@ -410,8 +411,16 @@ func (b *Backend) SearchNodeHistory(ctx context.Context, params proto.NodeSearch
 	}
 	sources, ids, closeAll := b.historySources(embParams)
 	defer closeAll()
-	res, err := historysearch.SearchAcross(ctx, sources, params.Query,
-		historysearch.Scope(params.Scope), nil, candidateLimit, sessionLimit)
+	if params.Root != "" {
+		sources = slices.DeleteFunc(sources, func(s historysearch.Source) bool { return !sameRoot(s.Root, params.Root) })
+	}
+	res, err := historysearch.SearchAcrossOpts(ctx, sources, params.Query, historysearch.CrossOptions{
+		Scope:           historysearch.Scope(params.Scope),
+		Semantic:        params.Semantic,
+		CandidateLimit:  candidateLimit,
+		SessionLimit:    sessionLimit,
+		ExcludeArchived: params.ExcludeArchived,
+	})
 	if err != nil {
 		return proto.NodeSearchHistoryResult{}, err
 	}
@@ -736,7 +745,7 @@ func (b *Backend) flattenOverviews(overviews []proto.WorkspaceOverview) ([]proto
 		for _, s := range ov.Sessions {
 			d := proto.DeviceSessionOverview{
 				ID: s.ID, Title: s.Title, UpdatedAt: s.UpdatedAt, IsBusy: s.IsBusy, Unread: s.Unread,
-				Color: s.Color, Animal: s.Animal, Favorite: s.Favorite,
+				Color: s.Color, Animal: s.Animal, Favorite: s.Favorite, Scheduled: s.Scheduled,
 				NodeID: nodeID, NodeName: nodeName, Root: ov.Root, DataDir: ov.DataDir,
 				WorkspaceID: ov.WorkspaceID, Attached: ov.Attached,
 			}

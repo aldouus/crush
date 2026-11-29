@@ -43,8 +43,9 @@ type SwarmBackend interface {
 	// modelRef, when non-empty, is the model reference the new session
 	// runs on (a role name, provider/model, or bare id); it is validated
 	// against the target workspace's config. Empty runs the workspace's
-	// large model.
-	CreateSessionInWorkspace(ctx context.Context, workspaceID, title, modelRef string) (session.Session, error)
+	// large model. senderWorkspaceID is the creator's workspace: when it
+	// has yolo on, the target workspace gets yolo turned on too.
+	CreateSessionInWorkspace(ctx context.Context, senderWorkspaceID, workspaceID, title, modelRef string) (session.Session, error)
 	// ArchiveSessionInWorkspace archives a session that was created
 	// via CreateSessionInWorkspace but that we then failed to send
 	// the initial message to. Best-effort compensating cleanup so
@@ -54,8 +55,9 @@ type SwarmBackend interface {
 	// for the given directory path (creating it on disk or attaching
 	// a detached one if needed), then creates a new session in it. It
 	// returns the resolved workspace id alongside the session so the
-	// caller can deliver the initial message.
-	CreateSessionInWorkspaceAtPath(ctx context.Context, path, title, modelRef string) (workspaceID string, sess session.Session, err error)
+	// caller can deliver the initial message. Yolo is inherited from
+	// senderWorkspaceID as for CreateSessionInWorkspace.
+	CreateSessionInWorkspaceAtPath(ctx context.Context, senderWorkspaceID, path, title, modelRef string) (workspaceID string, sess session.Session, err error)
 	// ResolveWorkspaceByPath resolves a directory path to the ID of
 	// the running workspace rooted at that path. found is false (with
 	// no error) when no running workspace matches.
@@ -77,6 +79,8 @@ type SwarmLookupResult struct {
 	Sub           bool
 	// NodeID is the cluster node owning the session; empty means local.
 	NodeID string
+	// Warning is a non-fatal note about the target path.
+	Warning string
 }
 
 // SwarmParams is the JSON schema exposed to the model.
@@ -270,7 +274,7 @@ func runSwarmNew(ctx context.Context, be SwarmBackend, sender swarmSender, param
 	if path := strings.TrimSpace(params.Path); path != "" {
 		// Path-based: bring up the workspace for this directory
 		// (creating or attaching it) and create a session in it.
-		workspaceID, newSess, err = be.CreateSessionInWorkspaceAtPath(ctx, path, title, strings.TrimSpace(params.Model))
+		workspaceID, newSess, err = be.CreateSessionInWorkspaceAtPath(ctx, sender.workspaceID, path, title, strings.TrimSpace(params.Model))
 	} else {
 		workspaceID = params.WorkspaceID
 		if workspaceID == "" {
@@ -284,7 +288,7 @@ func runSwarmNew(ctx context.Context, be SwarmBackend, sender swarmSender, param
 		if workspaceID == "" {
 			return fantasy.NewTextErrorResponse("swarm: address='new' requires workspace_id or path (sender workspace id unavailable)"), nil
 		}
-		newSess, err = be.CreateSessionInWorkspace(ctx, workspaceID, title, strings.TrimSpace(params.Model))
+		newSess, err = be.CreateSessionInWorkspace(ctx, sender.workspaceID, workspaceID, title, strings.TrimSpace(params.Model))
 	}
 	if err != nil {
 		if isContextErr(err) {

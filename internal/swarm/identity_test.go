@@ -1,6 +1,10 @@
 package swarm
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 func TestParseAddress(t *testing.T) {
 	t.Parallel()
@@ -69,4 +73,25 @@ func TestShortHash(t *testing.T) {
 	if got := ShortHash("XY"); got != "xy" {
 		t.Errorf("ShortHash short got %q", got)
 	}
+}
+
+func TestMultiWordAnimalAddress(t *testing.T) {
+	t.Parallel()
+	const sid = "0f8b1c4e-1111-4222-8333-94445555091d"
+	id := Identity{Color: "lime", Animal: "crane fly"}
+	require.Equal(t, "lime-crane-fly", id.String())
+	require.Equal(t, "lime-crane-fly-091d", FormatAddress(id, sid))
+	for _, in := range []string{"lime-crane-fly-091d", "lime-crane fly-091d", "Lime-Crane fly", "lime-crane-fly"} {
+		addr, ok := ParseAddress(in)
+		require.True(t, ok, in)
+		require.True(t, addr.MatchesColorAnimal("lime", "crane fly", sid), in)
+		require.True(t, addr.MatchesColorAnimal("lime", "crane-fly", sid), in)
+		require.False(t, addr.MatchesColorAnimal("lime", "crane", sid), in)
+	}
+	require.Equal(t, []string{"crane-fly", "crane fly"}, AnimalVariants("Crane Fly"))
+	for _, in := range []string{"not an address", "lime crane fly 091d"} {
+		_, ok := ParseAddress(in)
+		require.False(t, ok, in)
+	}
+	require.Equal(t, []string{"tiger"}, AnimalVariants("tiger"))
 }

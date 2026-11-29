@@ -998,6 +998,9 @@ func allToolNames() []string {
 		"swarm",
 		"workspace_lookup",
 		"rename_session",
+		"session",
+		"loop",
+		"cron",
 		"cluster",
 		"question",
 	}

@@ -36,6 +36,11 @@ type Options struct {
 	Semantic *bool
 	Limit    int
 	Offset   int
+	// ExcludeArchived drops messages of archived sessions. The zero
+	// value keeps them, which is the historical behavior. A search
+	// scoped to one SessionID is never filtered: naming a session is an
+	// explicit request for it.
+	ExcludeArchived bool
 }
 
 // Search loads the candidate messages per the options, builds documents,
@@ -50,10 +55,11 @@ func Search(
 	query string,
 	opts Options,
 ) (embedding.SearchResult, error) {
-	titles, err := sessionTitles(ctx, sessions)
+	titles, archived, err := sessionIndex(ctx, sessions)
 	if err != nil {
 		return embedding.SearchResult{}, err
 	}
+	skipArchived := opts.ExcludeArchived && opts.SessionID == ""
 
 	all := opts.Scope == ScopeAll
 	var msgs []message.Message
@@ -73,6 +79,9 @@ func Search(
 
 	docs := make([]embedding.Document, 0, len(msgs))
 	for _, m := range msgs {
+		if _, ok := archived[m.SessionID]; ok && skipArchived {
+			continue
+		}
 		body := MessageBody(m)
 		if body == "" {
 			continue
@@ -100,22 +109,30 @@ func Search(
 // searched (the messages table is never filtered by archive state), so
 // omitting their titles would render their hits as "(untitled)".
 func sessionTitles(ctx context.Context, sessions session.Service) (map[string]string, error) {
+	titles, _, err := sessionIndex(ctx, sessions)
+	return titles, err
+}
+
+// sessionIndex is [sessionTitles] plus the set of archived session ids.
+func sessionIndex(ctx context.Context, sessions session.Service) (map[string]string, map[string]struct{}, error) {
 	active, err := sessions.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	archived, err := sessions.ListArchived(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	titles := make(map[string]string, len(active)+len(archived))
+	archivedIDs := make(map[string]struct{}, len(archived))
 	for _, s := range active {
 		titles[s.ID] = s.Title
 	}
 	for _, s := range archived {
 		titles[s.ID] = s.Title
+		archivedIDs[s.ID] = struct{}{}
 	}
-	return titles, nil
+	return titles, archivedIDs, nil
 }
 
 // MessageBody concatenates the human-readable parts of a message into a

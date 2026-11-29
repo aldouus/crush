@@ -27,6 +27,7 @@ import (
 	"github.com/taigrr/crush/internal/proto"
 	"github.com/taigrr/crush/internal/pubsub"
 	"github.com/taigrr/crush/internal/registry"
+	"github.com/taigrr/crush/internal/schedule"
 	"github.com/taigrr/crush/internal/shell"
 	"github.com/taigrr/crush/internal/skills"
 	"github.com/taigrr/crush/internal/sound"
@@ -142,6 +143,10 @@ type Backend struct {
 	// yolo is a deliberately explicit, dangerous mode, so it is not
 	// silently persisted across restarts.
 	yoloByRoot map[string]bool
+
+	// scheduler fires persisted loop/cron wake-ups (see schedule.go).
+	scheduler *schedule.Scheduler
+	schedOnce sync.Once
 }
 
 // clientState tracks one client's claim on a workspace.
@@ -1192,10 +1197,7 @@ func resolveWorkspaceKey(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
-	}
-	return config.ProjectRoot(abs), nil
+	return registry.CanonicalPath(config.ProjectRoot(registry.CanonicalPath(abs))), nil
 }
 
 // ResolveWorkspaceByPath resolves path to a canonical workspace key

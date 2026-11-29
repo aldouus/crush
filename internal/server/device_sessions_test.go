@@ -50,7 +50,9 @@ func newSessionRoutesBackend(t *testing.T) (*Server, string) {
 	srv := &Server{}
 	srv.backend = backend.New(ctx, nil, func() {})
 	srv.backend.SetRegistryPathForTest(filepath.Join(t.TempDir(), "workspaces.jsonl"))
-	root := filepath.Join(t.TempDir(), "proj")
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	root := filepath.Join(tmp, "proj")
 	require.NoError(t, srv.backend.AddRegistryEntryForTest(root, dataDir))
 	srv.credsPath = filepath.Join(t.TempDir(), "crush.json")
 	require.NoError(t, os.MkdirAll(root, 0o755))

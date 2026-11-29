@@ -90,6 +90,7 @@ type Session struct {
 	ModelRef             sql.NullString `json:"model_ref"`
 	MovedToNode          sql.NullString `json:"moved_to_node"`
 	OwnerNode            sql.NullString `json:"owner_node"`
+	StopReason           string         `json:"stop_reason"`
 }
 
 type Snapshot struct {

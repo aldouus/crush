@@ -122,6 +122,7 @@ var serverCmd = &cobra.Command{
 			slog.Error("Failed to enable clustering", "error", err)
 		}
 		endCluster()
+		srv.Backend().StartScheduler()
 		slog.Info("Starting Crush server...", "addr", serverHost)
 
 		errch := make(chan error, 1)

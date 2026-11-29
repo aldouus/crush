@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,12 +29,24 @@ import (
 const (
 	subjAttention   = "crush.attention"
 	subjSwarmLookup = "crush.swarm.lookup"
-	subjSwarmSend   = "crush.swarm.send."   // + node ID
-	subjSwarmCreate = "crush.swarm.create." // + node ID
+	subjSwarmSend   = "crush.swarm.send."     // + node ID
+	subjSwarmCreate = "crush.swarm.create."   // + node ID
+	subjHistory     = "crush.history.search." // + node ID
+	// Session status and cancel requests, answered by the owning node.
+	subjSessionStatus = "crush.session.status." // + node ID
+	subjSessionCancel = "crush.session.cancel." // + node ID
 )
 
 const (
-	swarmLookupWindow = 1500 * time.Millisecond
+	// swarmLookupWindow bounds how long a lookup waits for other nodes.
+	// Answering nodes peek their detached workspaces on disk, which can
+	// take a moment on a busy machine over a slow link.
+	swarmLookupWindow = 3 * time.Second
+	// meshRequestAttempts and meshRequestBackoff retry a request that
+	// found no responder: a node's server can briefly lack its
+	// subscriptions while it restarts.
+	meshRequestAttempts = 3
+	meshRequestBackoff  = time.Second
 	// overviewTimeout bounds a background overview refresh. Requests
 	// never wait on it (except the first load, see firstLoadWait), so it
 	// can be generous enough for a large list over a slow link.
@@ -53,6 +68,16 @@ type meshBridge struct {
 	view    remoteView
 	repl    *replicator
 	creds   *credsSync
+
+	historyOnce sync.Once
+	historySem  chan struct{}
+}
+
+// historySlots is the semaphore bounding concurrent remote history
+// searches served by this node.
+func (m *meshBridge) historySlots() chan struct{} {
+	m.historyOnce.Do(func() { m.historySem = make(chan struct{}, maxConcurrentHistorySearches) })
+	return m.historySem
 }
 
 var _ backend.ClusterBridge = (*meshBridge)(nil)
@@ -93,10 +118,14 @@ func (m *meshBridge) SwarmLookup(ctx context.Context, address string) ([]backend
 	if err := nc.PublishRequest(subjSwarmLookup, inbox, data); err != nil {
 		return nil, err
 	}
-	expected := len(m.node.Members())
+	members := m.node.Members()
+	pending := make(map[string]string, len(members))
+	for _, mem := range members {
+		pending[mem.NodeID] = cmp.Or(mem.Name, mem.NodeID)
+	}
 	deadline := time.Now().Add(swarmLookupWindow)
 	var matches []backend.SwarmLookupResult
-	for replies := 0; replies < expected; {
+	for replies := 0; replies < len(members); {
 		wait := time.Until(deadline)
 		if wait <= 0 {
 			break
@@ -107,7 +136,11 @@ func (m *meshBridge) SwarmLookup(ctx context.Context, address string) ([]backend
 		}
 		replies++
 		var rep swarmLookupReply
-		if json.Unmarshal(msg.Data, &rep) != nil || rep.Match == nil {
+		if json.Unmarshal(msg.Data, &rep) != nil {
+			continue
+		}
+		delete(pending, rep.NodeID)
+		if rep.Match == nil {
 			continue
 		}
 		if rep.Error == backend.ErrSwarmAddressAmbiguous.Error() {
@@ -116,7 +149,38 @@ func (m *meshBridge) SwarmLookup(ctx context.Context, address string) ([]backend
 		rep.Match.NodeID = rep.NodeID
 		matches = append(matches, *rep.Match)
 	}
+	if len(pending) > 0 {
+		names := slices.Sorted(maps.Values(pending))
+		return matches, &backend.SwarmNodesSilentError{Nodes: names, Window: swarmLookupWindow}
+	}
 	return matches, nil
+}
+
+// request sends a mesh request to nodeID, retrying briefly when no
+// responder is subscribed (the node's server is busy or restarting).
+func (m *meshBridge) request(ctx context.Context, subject, nodeID string, data []byte) (*nats.Msg, error) {
+	return requestWithRetry(ctx, cmp.Or(m.MemberName(nodeID), nodeID), meshRequestBackoff, func(ctx context.Context) (*nats.Msg, error) {
+		return m.mesh.Request(ctx, subject, data)
+	})
+}
+
+func requestWithRetry(ctx context.Context, node string, backoff time.Duration, do func(context.Context) (*nats.Msg, error)) (*nats.Msg, error) {
+	var err error
+	for attempt := range meshRequestAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(backoff):
+			}
+		}
+		var msg *nats.Msg
+		msg, err = do(ctx)
+		if !errors.Is(err, nats.ErrNoResponders) {
+			return msg, err
+		}
+	}
+	return nil, fmt.Errorf("node %s is online but its Crush server did not respond (busy or restarting); retry shortly: %w", node, err)
 }
 
 // withTimeout returns a context bounded by d. The cancel func is
@@ -145,7 +209,7 @@ func (m *meshBridge) SwarmSend(ctx context.Context, target backend.SwarmLookupRe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	msg, err := m.mesh.Request(ctx, subjSwarmSend+target.NodeID, data)
+	msg, err := m.request(ctx, subjSwarmSend+target.NodeID, target.NodeID, data)
 	if err != nil {
 		return backend.SwarmSendResult{}, err
 	}
@@ -175,7 +239,7 @@ func (m *meshBridge) SwarmCreate(ctx context.Context, nodeID string, req backend
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	msg, err := m.mesh.Request(ctx, subjSwarmCreate+nodeID, data)
+	msg, err := m.request(ctx, subjSwarmCreate+nodeID, nodeID, data)
 	if err != nil {
 		return backend.SwarmLookupResult{}, err
 	}
@@ -187,6 +251,117 @@ func (m *meshBridge) SwarmCreate(ctx context.Context, nodeID string, req backend
 		return backend.SwarmLookupResult{}, errors.New(rep.Error)
 	}
 	return rep.Result, nil
+}
+
+type historySearchReply struct {
+	Result proto.NodeSearchHistoryResult `json:"result"`
+	Error  string                        `json:"error,omitempty"`
+	// TimedOut marks an Error caused by the answering node's own budget.
+	TimedOut bool `json:"timed_out,omitempty"`
+}
+
+// Remote history searches scan every workspace database, so a node runs
+// only a few at once and refuses the rest rather than queueing them.
+// Each gets slightly less than the caller's budget so a slow search
+// still answers (as timed out) before the caller stops listening.
+const (
+	maxConcurrentHistorySearches = 4
+	remoteHistoryBudget          = backend.NodeHistoryDeadline - 500*time.Millisecond
+)
+
+var _ backend.HistorySearchBridge = (*meshBridge)(nil)
+
+// SearchRemoteHistory runs a history search on nodeID. The caller bounds
+// ctx; the answering node also stops at [backend.NodeHistoryDeadline].
+func (m *meshBridge) SearchRemoteHistory(ctx context.Context, nodeID string, params proto.NodeSearchHistoryParams) (proto.NodeSearchHistoryResult, error) {
+	data, err := json.Marshal(params)
+	if err != nil {
+		return proto.NodeSearchHistoryResult{}, err
+	}
+	msg, err := m.mesh.Request(ctx, subjHistory+nodeID, data)
+	switch {
+	case errors.Is(err, nats.ErrTimeout):
+		return proto.NodeSearchHistoryResult{}, fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+	case errors.Is(err, nats.ErrNoResponders):
+		return proto.NodeSearchHistoryResult{}, errors.New("node does not support cluster history search (older version?)")
+	case err != nil:
+		return proto.NodeSearchHistoryResult{}, err
+	}
+	var rep historySearchReply
+	if err := json.Unmarshal(msg.Data, &rep); err != nil {
+		return proto.NodeSearchHistoryResult{}, err
+	}
+	if rep.TimedOut {
+		return proto.NodeSearchHistoryResult{}, fmt.Errorf("%w: %s", context.DeadlineExceeded, rep.Error)
+	}
+	if rep.Error != "" {
+		return proto.NodeSearchHistoryResult{}, errors.New(rep.Error)
+	}
+	return rep.Result, nil
+}
+
+type sessionControlReply struct {
+	Result backend.SessionStatusInfo `json:"result"`
+	Error  string                    `json:"error,omitempty"`
+}
+
+var _ backend.SessionControlBridge = (*meshBridge)(nil)
+
+// SessionStatus asks nodeID for the status of a session it owns.
+func (m *meshBridge) SessionStatus(ctx context.Context, nodeID string, req backend.SessionControlRequest) (backend.SessionStatusInfo, error) {
+	return m.sessionControl(ctx, subjSessionStatus+nodeID, req)
+}
+
+// SessionCancel asks nodeID to cancel the current turn of a session it
+// owns.
+func (m *meshBridge) SessionCancel(ctx context.Context, nodeID string, req backend.SessionControlRequest) (backend.SessionStatusInfo, error) {
+	return m.sessionControl(ctx, subjSessionCancel+nodeID, req)
+}
+
+func (m *meshBridge) sessionControl(ctx context.Context, subj string, req backend.SessionControlRequest) (backend.SessionStatusInfo, error) {
+	data, err := json.Marshal(req)
+	if err != nil {
+		return backend.SessionStatusInfo{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	msg, err := m.mesh.Request(ctx, subj, data)
+	switch {
+	case errors.Is(err, nats.ErrNoResponders):
+		return backend.SessionStatusInfo{}, errors.New("node does not support session status/cancel (older version?)")
+	case err != nil:
+		return backend.SessionStatusInfo{}, err
+	}
+	var rep sessionControlReply
+	if err := json.Unmarshal(msg.Data, &rep); err != nil {
+		return backend.SessionStatusInfo{}, err
+	}
+	if rep.Error != "" {
+		return backend.SessionStatusInfo{}, errors.New(rep.Error)
+	}
+	return rep.Result, nil
+}
+
+// serveSessionControl answers a session status/cancel request off the
+// subscription goroutine: either may reattach a sleeping workspace.
+func (m *meshBridge) serveSessionControl(msg *nats.Msg, cancelTurn bool) {
+	go func() {
+		var req backend.SessionControlRequest
+		rep := sessionControlReply{}
+		if err := json.Unmarshal(msg.Data, &req); err != nil {
+			rep.Error = err.Error()
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			res, err := m.backend.HandleSessionControl(ctx, req, cancelTurn)
+			cancel()
+			rep.Result = res
+			if err != nil {
+				rep.Error = err.Error()
+			}
+		}
+		data, _ := json.Marshal(rep)
+		_ = msg.Respond(data)
+	}()
 }
 
 func (m *meshBridge) RemoteOverviews(ctx context.Context) backend.RemoteOverviews {
@@ -479,6 +654,36 @@ func (m *meshBridge) subscribe() error {
 			data, _ := json.Marshal(rep)
 			_ = msg.Respond(data)
 		},
+		subjHistory + self: func(msg *nats.Msg) {
+			select {
+			case m.historySlots() <- struct{}{}:
+			default:
+				data, _ := json.Marshal(historySearchReply{Error: "node busy with other history searches"})
+				_ = msg.Respond(data)
+				return
+			}
+			go func() {
+				defer func() { <-m.historySlots() }()
+				var req proto.NodeSearchHistoryParams
+				rep := historySearchReply{}
+				if err := json.Unmarshal(msg.Data, &req); err != nil {
+					rep.Error = err.Error()
+				} else {
+					ctx, cancel := context.WithTimeout(context.Background(), remoteHistoryBudget)
+					res, err := m.backend.SearchNodeHistory(ctx, req)
+					cancel()
+					rep.Result = res
+					if err != nil {
+						rep.Error = err.Error()
+						rep.TimedOut = errors.Is(err, context.DeadlineExceeded)
+					}
+				}
+				data, _ := json.Marshal(rep)
+				_ = msg.Respond(data)
+			}()
+		},
+		subjSessionStatus + self: func(msg *nats.Msg) { m.serveSessionControl(msg, false) },
+		subjSessionCancel + self: func(msg *nats.Msg) { m.serveSessionControl(msg, true) },
 		subjSwarmCreate + self: func(msg *nats.Msg) {
 			// Creating a workspace can be slow; answer off the
 			// subscription's goroutine so concurrent spawns don't queue.

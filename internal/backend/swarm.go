@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -16,6 +16,7 @@ import (
 	"github.com/taigrr/crush/internal/permission"
 	"github.com/taigrr/crush/internal/proto"
 	"github.com/taigrr/crush/internal/pubsub"
+	"github.com/taigrr/crush/internal/registry"
 	"github.com/taigrr/crush/internal/session"
 	"github.com/taigrr/crush/internal/sound"
 	"github.com/taigrr/crush/internal/swarm"
@@ -52,11 +53,19 @@ type SwarmLookupResult struct {
 	// Sub is true when the session is a title/summary/task-tool
 	// sub-session; callers should refuse to send.
 	Sub bool
+	// Warning is a non-fatal note about the target path (e.g. a git
+	// repo whose HEAD does not resolve), surfaced to the caller.
+	Warning string
+	// Archived is true when the session is archived. Lookups prefer
+	// live matches; delivery unarchives (resurrects) an archived one.
+	Archived bool
 }
 
 // LookupSwarmAddress finds every session across every running
 // workspace whose color/animal (and optional short-hash) matches the
-// address. Raw UUID addresses match by session id.
+// address. Raw UUID addresses match by session id. Archived sessions
+// match too, but only when no live session does (here, in a detached
+// workspace, or on another node); delivery then resurrects them.
 //
 // Per-workspace errors do not abort the search: a transient DB
 // failure in one workspace never masks a resolvable match in
@@ -90,15 +99,18 @@ func (b *Backend) lookupSwarmAddress(ctx context.Context, addrStr string, cluste
 	// seen dedupes sessions by (workspace, session) so a workspace
 	// that returns the same row twice (unlikely, but a safety net)
 	// doesn't inflate the match count into a spurious Ambiguous.
-	var matches []SwarmLookupResult
-	seen := make(map[string]struct{})
+	var live, archived []SwarmLookupResult
+	var all []SwarmLookupResult
 	addMatch := func(m SwarmLookupResult) {
-		key := m.WorkspaceID + "\x00" + m.SessionID
-		if _, dup := seen[key]; dup {
-			return
+		all = dedupeSwarmMatches(append(all, m))
+		live, archived = live[:0], archived[:0]
+		for _, m := range all {
+			if m.Archived {
+				archived = append(archived, m)
+			} else {
+				live = append(live, m)
+			}
 		}
-		seen[key] = struct{}{}
-		matches = append(matches, m)
 	}
 	var firstErr error
 	for _, ws := range b.workspaces.Seq2() {
@@ -118,136 +130,170 @@ func (b *Backend) lookupSwarmAddress(ctx context.Context, addrStr string, cluste
 			addMatch(m)
 		}
 	}
-	switch len(matches) {
-	case 0:
-		// No match among currently-attached workspaces. Rather than
-		// keeping every swarm-touched workspace pinned in memory
-		// forever to dodge this, fall back to the on-disk registry:
-		// a workspace that idle-teardown released is still fully
-		// intact on disk (its DB is untouched), just not currently
-		// loaded. Probe each known-but-detached root for a match,
-		// and only pay the cost of actually re-attaching (via
-		// CreateWorkspace) the one root that has it, if any.
-		detached, err := b.reattachForAddress(ctx, addr, reattach)
-		if err == nil {
-			return detached, nil
-		}
-		if errors.Is(err, ErrSwarmAddressAmbiguous) {
-			return SwarmLookupResult{}, err
-		}
-		if cluster {
-			remote, rerr := b.remoteSwarmLookup(ctx, addrStr)
-			if rerr == nil || !errors.Is(rerr, ErrSwarmAddressNotFound) {
-				return remote, rerr
-			}
-		}
-		if firstErr != nil {
-			return SwarmLookupResult{}, firstErr
-		}
-		return SwarmLookupResult{}, ErrSwarmAddressNotFound
-	case 1:
-		return matches[0], nil
+	// Rather than keeping every swarm-touched workspace pinned in
+	// memory forever, also probe the on-disk registry: a workspace that
+	// idle-teardown released is still fully intact on disk, just not
+	// loaded. Detached matches carry only their root; the one chosen is
+	// reattached below (or by the send path).
+	for _, m := range b.peekDetachedForAddress(ctx, addr) {
+		addMatch(m)
 	}
-	return SwarmLookupResult{}, ErrSwarmAddressAmbiguous
+	if len(live) > 0 {
+		return b.finishSwarmLookup(ctx, addr, live, reattach)
+	}
+
+	// Nothing live here. Other nodes are consulted even when an
+	// archived match exists locally, so a live session elsewhere wins
+	// over resurrecting a dormant one.
+	var silent error
+	if cluster {
+		remote, err := b.remoteSwarmLookup(ctx, addrStr)
+		switch {
+		case errors.Is(err, ErrSwarmAddressAmbiguous):
+			return SwarmLookupResult{}, err
+		case err != nil:
+			silent = err
+		}
+		for _, m := range remote {
+			addMatch(m)
+		}
+		if len(live) > 0 {
+			return b.finishSwarmLookup(ctx, addr, live, reattach)
+		}
+	}
+	if len(archived) > 0 {
+		return b.finishSwarmLookup(ctx, addr, archived, reattach)
+	}
+	if silent != nil {
+		return SwarmLookupResult{}, fmt.Errorf("%w: no match locally; %w", ErrSwarmAddressNotFound, silent)
+	}
+	if firstErr != nil {
+		return SwarmLookupResult{}, firstErr
+	}
+	return SwarmLookupResult{}, ErrSwarmAddressNotFound
 }
 
-// reattachForAddress searches every registry root that is not
-// currently an attached workspace for a session matching addr,
-// without paying the cost of fully booting each candidate: it uses
-// [db.PeekSessions] (read-only, unlocked, no migrations, no shared
-// connection pool — see its docs) to check each detached root's
-// on-disk sessions first. Only the root(s) that actually contain a
-// match are considered; a full boot (via CreateWorkspace, exactly as
-// CreateSwarmSessionAtPath does for a brand-new spawn) is paid for
-// only once, for the single root that turns out to be the unique
-// match — so a registry with many stale or unrelated entries costs
-// one cheap peek each rather than N full workspace boots.
-//
-// Preserves the same ambiguity contract as the live-workspace loop in
-// LookupSwarmAddress: if more than one detached root (or more than
-// one session within the same detached root) matches addr, this
-// returns ErrSwarmAddressAmbiguous rather than silently picking
-// whichever root happened to be scanned first — a color/animal pair
-// is drawn from a small hashed palette, so cross-project collisions
-// among unrelated, currently-detached projects are expected, not
-// exotic, and must not cause a swarm message to be misdelivered to
-// the wrong session.
-//
-// Returns ErrSwarmAddressNotFound if no registry root has a match.
-func (b *Backend) reattachForAddress(ctx context.Context, addr swarm.Address, reattach bool) (SwarmLookupResult, error) {
-	if b.registry == nil {
-		return SwarmLookupResult{}, ErrSwarmAddressNotFound
+// dedupeSwarmMatches collapses matches that name the same session UUID,
+// which happens when one database is reached through two workspace
+// roots (a symlinked spelling, a live attach plus a detached peek, or a
+// remote reply echoing a local hit). The attached match is preferred,
+// then a local one, then the first seen. Order is otherwise preserved.
+func dedupeSwarmMatches(matches []SwarmLookupResult) []SwarmLookupResult {
+	rank := func(m SwarmLookupResult) int {
+		switch {
+		case m.WorkspaceID != "":
+			return 2
+		case m.NodeID == "":
+			return 1
+		}
+		return 0
 	}
-	entries, err := b.registry.List()
+	out := make([]SwarmLookupResult, 0, len(matches))
+	idx := make(map[string]int, len(matches))
+	for _, m := range matches {
+		if i, ok := idx[m.SessionID]; ok && m.SessionID != "" {
+			if rank(m) > rank(out[i]) {
+				m.Archived = m.Archived && out[i].Archived
+				out[i] = m
+			}
+			continue
+		}
+		idx[m.SessionID] = len(out)
+		out = append(out, m)
+	}
+	return out
+}
+
+// finishSwarmLookup picks the single match (or reports ambiguity) and,
+// when reattach is set, boots the detached workspace that holds it.
+func (b *Backend) finishSwarmLookup(ctx context.Context, addr swarm.Address, matches []SwarmLookupResult, reattach bool) (SwarmLookupResult, error) {
+	if len(matches) > 1 {
+		return SwarmLookupResult{}, ErrSwarmAddressAmbiguous
+	}
+	m := matches[0]
+	if m.NodeID != "" || m.WorkspaceID != "" || !reattach {
+		return m, nil
+	}
+	ws, _, err := b.CreateWorkspace(proto.Workspace{
+		Path:     m.WorkspaceRoot,
+		ClientID: uuid.New().String(),
+	})
+	if err != nil {
+		return SwarmLookupResult{}, fmt.Errorf("swarm: failed to reattach workspace %s: %w", m.WorkspaceRoot, err)
+	}
+	// Re-verify against the live session service now that the
+	// workspace is actually attached: the peek is a snapshot that could
+	// have raced a concurrent change (delete) to the on-disk data.
+	found, err := matchAddressInApp(ctx, ws.Sessions, ws.ID, addr, b.ownedHere)
 	if err != nil {
 		return SwarmLookupResult{}, ErrSwarmAddressNotFound
 	}
-
-	type candidate struct {
-		root   string
-		peeked db.PeekedSession
+	for _, f := range found {
+		if f.SessionID == m.SessionID {
+			f.WorkspaceRoot = ws.resolvedPath
+			return f, nil
+		}
 	}
-	var candidates []candidate
+	return SwarmLookupResult{}, ErrSwarmAddressNotFound
+}
+
+// peekDetachedForAddress searches every registry root that is not
+// currently an attached workspace for sessions matching addr, without
+// booting any of them: [db.PeekSessions] (read-only, unlocked, no
+// migrations, no shared connection pool) checks each root's on-disk
+// sessions. Matches are reported by root with an empty WorkspaceID, so
+// a registry with many stale or unrelated entries costs one cheap peek
+// each rather than N full workspace boots; only the chosen match is
+// ever reattached.
+func (b *Backend) peekDetachedForAddress(ctx context.Context, addr swarm.Address) []SwarmLookupResult {
+	if b.registry == nil {
+		return nil
+	}
+	entries, err := b.registry.List()
+	if err != nil {
+		return nil
+	}
+	seenDataDirs := make(map[string]struct{})
+	for _, ws := range b.workspaces.Seq2() {
+		if ws.Cfg != nil {
+			seenDataDirs[pathKey(ws.Cfg.Config().Options.DataDirectory)] = struct{}{}
+		}
+	}
+	var out []SwarmLookupResult
 	for _, entry := range entries {
 		if entry.Root == "" || entry.DataDir == "" {
 			continue
 		}
 		b.mu.Lock()
-		_, attached := b.pathIndex[entry.Root]
+		_, attached := b.pathIndex[registry.CanonicalPath(entry.Root)]
 		b.mu.Unlock()
 		if attached {
-			// Already searched via the live loop in LookupSwarmAddress.
 			continue
 		}
+		dd := pathKey(entry.DataDir)
+		if _, dup := seenDataDirs[dd]; dup {
+			continue
+		}
+		seenDataDirs[dd] = struct{}{}
 		peeked, err := peekDataDirForAddress(ctx, entry.DataDir, addr, b.ownedHere)
 		if err != nil {
 			slog.Warn("Failed to probe detached workspace for swarm address", "root", entry.Root, "error", err)
 			continue
 		}
 		for _, s := range peeked {
-			candidates = append(candidates, candidate{root: entry.Root, peeked: s})
+			out = append(out, SwarmLookupResult{
+				SessionID:     s.ID,
+				Color:         s.Color,
+				Animal:        s.Animal,
+				WorkspaceRoot: entry.Root,
+				Archived:      s.Archived,
+			})
 		}
 	}
-
-	switch len(candidates) {
-	case 0:
-		return SwarmLookupResult{}, ErrSwarmAddressNotFound
-	case 1:
-		// fall through to reattach below
-	default:
-		return SwarmLookupResult{}, ErrSwarmAddressAmbiguous
-	}
-
-	root := candidates[0].root
-	if !reattach {
-		c := candidates[0].peeked
-		return SwarmLookupResult{
-			SessionID:     c.ID,
-			Color:         c.Color,
-			Animal:        c.Animal,
-			WorkspaceRoot: root,
-		}, nil
-	}
-	ws, _, err := b.CreateWorkspace(proto.Workspace{
-		Path:     root,
-		ClientID: uuid.New().String(),
-	})
-	if err != nil {
-		return SwarmLookupResult{}, fmt.Errorf("swarm: failed to reattach workspace %s: %w", root, err)
-	}
-	// Re-verify against the live session service now that the
-	// workspace is actually attached: the peek above is a snapshot
-	// that could have raced a concurrent change (archive, delete) to
-	// the on-disk data between the peek and this reattach.
-	found, err := matchAddressInApp(ctx, ws.Sessions, ws.ID, addr, b.ownedHere)
-	if err != nil || len(found) == 0 {
-		return SwarmLookupResult{}, ErrSwarmAddressNotFound
-	}
-	found[0].WorkspaceRoot = ws.resolvedPath
-	return found[0], nil
+	return out
 }
 
-// peekDataDirForAddress returns the (non-archived, non-sub-session)
+// peekDataDirForAddress returns the (non-sub-session, possibly archived)
 // sessions in the detached workspace backed by dataDir that match
 // addr, without booting a full workspace or touching the shared,
 // refcounted connection pool [db.Connect] uses. [db.PeekSessions]
@@ -259,13 +305,13 @@ func (b *Backend) reattachForAddress(ctx context.Context, addr swarm.Address, re
 // the lock on a cache *miss*; a probe that wins the race to create
 // the pool entry would otherwise poison every later locked caller
 // for that path). It also filters archived and parent-having (sub-)
-// sessions server-side already; the id-shape check here is only a
+// sessions; the id-shape check here is only a
 // defensive backstop for legacy rows with no parent pointer, mirrored
 // from isSubSession.
 // Replicas of sessions owned by other cluster nodes never match: the
 // owner answers for them, so messages go to the one writer.
 func peekDataDirForAddress(ctx context.Context, dataDir string, addr swarm.Address, owned func(string) bool) ([]db.PeekedSession, error) {
-	peeked, err := db.PeekSessions(ctx, dataDir)
+	peeked, err := db.PeekSessionsWithArchived(ctx, dataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -278,17 +324,9 @@ func peekDataDirForAddress(ctx context.Context, dataDir string, addr swarm.Addre
 			continue
 		}
 		if addr.SessionID != "" {
-			// A precise session-id address may resurrect an archived
-			// session (the send path unarchives it), so archived rows
-			// are not filtered on this branch.
 			if s.ID == addr.SessionID {
 				matches = append(matches, s)
 			}
-			continue
-		}
-		// Color/animal resolution never resurrects an archived session
-		// (a palette collision could otherwise revive the wrong one).
-		if s.Archived {
 			continue
 		}
 		if !addr.MatchesColorAnimal(s.Color, s.Animal, s.ID) {
@@ -584,8 +622,11 @@ func (b *Backend) CreateSwarmSessionAtPath(ctx context.Context, path, title, mod
 	// be created as an empty directory, resolve to its own distinct
 	// workspace, and orphan the session when that workspace is torn
 	// down.
-	if info, err := os.Stat(home.Expand(path)); err != nil || !info.IsDir() {
-		return "", session.Session{}, fmt.Errorf("%w: %q", ErrSwarmPathNotDir, path)
+	if err := checkSpawnPath(home.Expand(path), b.knownWorkspaceRoots()); err != nil {
+		return "", session.Session{}, err
+	}
+	if w := gitHeadWarning(home.Expand(path)); w != "" {
+		slog.Warn("Spawning session in repo with unresolved HEAD", "path", path, "warning", w)
 	}
 
 	// Fast path: a workspace is already running for this path.
@@ -668,7 +709,7 @@ func (b *Backend) ArchiveWorkspaceSession(ctx context.Context, workspaceID, sess
 	return ws.Sessions.Archive(ctx, sessionID)
 }
 
-// matchAddressInApp returns the non-archived sessions in a single
+// matchAddressInApp returns the (live and archived) sessions in a single
 // workspace's session service that match addr, tagged with
 // workspaceID. It is the one place the session-id and color/animal
 // lookup rules live, shared by the live-workspace loop in
@@ -688,17 +729,15 @@ func matchAddressInApp(ctx context.Context, sessions session.Service, workspaceI
 		case err == nil && !owned(s.OwnerNode):
 			return nil, nil // A replica: its owner answers.
 		case err == nil:
-			// An archived session is still a valid target when
-			// addressed by its precise, unambiguous session id: the
-			// send path unarchives it (resurrects it). Color/animal
-			// resolution below deliberately does NOT resurrect, to
-			// avoid reviving the wrong session on a palette collision.
+			// An archived session is still a valid target: the send
+			// path unarchives (resurrects) it.
 			return []SwarmLookupResult{{
 				WorkspaceID: workspaceID,
 				SessionID:   s.ID,
 				Color:       s.Color,
 				Animal:      s.Animal,
 				Sub:         isSubSession(s),
+				Archived:    s.ArchivedAt != 0,
 			}}, nil
 		case errors.Is(err, sql.ErrNoRows):
 			return nil, nil
@@ -706,9 +745,22 @@ func matchAddressInApp(ctx context.Context, sessions session.Service, workspaceI
 			return nil, err
 		}
 	}
-	list, err := sessions.FindByColorAnimal(ctx, addr.Color, addr.Animal)
+	// Archived sessions are candidates too (callers prefer live ones),
+	// so a dormant session can be resurrected by its color-animal.
+	list, err := sessions.ListArchived(ctx)
 	if err != nil {
 		return nil, err
+	}
+	for _, animal := range swarm.AnimalVariants(addr.Animal) {
+		found, err := sessions.FindByColorAnimal(ctx, addr.Color, animal)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range found {
+			if !slices.ContainsFunc(list, func(l session.Session) bool { return l.ID == s.ID }) {
+				list = append(list, s)
+			}
+		}
 	}
 	var out []SwarmLookupResult
 	for _, s := range list {
@@ -726,6 +778,7 @@ func matchAddressInApp(ctx context.Context, sessions session.Service, workspaceI
 			SessionID:   s.ID,
 			Color:       s.Color,
 			Animal:      s.Animal,
+			Archived:    s.ArchivedAt != 0,
 		})
 	}
 	return out, nil

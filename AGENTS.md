@@ -109,6 +109,14 @@ internal/
   read-only and applied only from their owner (`internal/replica`). Node
   traffic is mutual TLS from `internal/cluster`; see `docs/cluster.md`.
 
+- **Stop reason**: `sessions.stop_reason` records how the last turn
+  ended. `sessionAgent.Run` writes `running` when a turn starts and
+  `completed`/`user_canceled`/`error` when it ends; `app.New` turns any
+  leftover `running` into `interrupted` at startup (never auto-restarted).
+  The agent-facing `session` tool (`internal/agent/tools/session_control.go`)
+  reports status, cancels, and lists sessions cluster-wide; remote nodes
+  answer over the `crush.session.{status,cancel}.<node>` mesh subjects.
+
 - **Headless**: `internal/headless` owns the JSON result/event schema,
   exit codes, and the watch/answer/status helpers shared by `crush run`,
   `crush session {wait,status,answer,cancel}`, and `crush mcp`. Permission

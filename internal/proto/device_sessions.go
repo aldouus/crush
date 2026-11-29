@@ -28,6 +28,8 @@ type DeviceSessionOverview struct {
 	Color     string `json:"color"`
 	Animal    string `json:"animal"`
 	Favorite  bool   `json:"favorite"`
+	// Scheduled is true when the session has an active loop or cron job.
+	Scheduled bool   `json:"scheduled,omitempty"`
 	NodeID    string `json:"node_id"`
 	NodeName  string `json:"node_name"`
 	Root      string `json:"root"`
@@ -156,6 +158,12 @@ type NodeSearchHistoryParams struct {
 	Query string `json:"query"`
 	Limit int    `json:"limit,omitempty"`
 	Scope string `json:"scope,omitempty"`
+	// Semantic overrides the hybrid_search default (nil = config).
+	Semantic *bool `json:"semantic,omitempty"`
+	// ExcludeArchived drops hits from archived sessions.
+	ExcludeArchived bool `json:"exclude_archived,omitempty"`
+	// Root, when set, limits the search to workspaces rooted at Root.
+	Root string `json:"root,omitempty"`
 } //@name proto.NodeSearchHistoryParams
 
 // NodeSearchHistoryResult is the POST /v1/history/search response.
