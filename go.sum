@@ -36,8 +36,6 @@ github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7Ah
 github.com/PuerkitoBio/goquery v1.9.2/go.mod h1:GHPCaP0ODyyxqcNoFGYlAprUFH81NuRPd0GX3Zu2Mvk=
 github.com/PuerkitoBio/goquery v1.13.0 h1:mqHbjD7Jmnul4DTR24LKTjo1uUmHUh072kteGV+xpFM=
 github.com/PuerkitoBio/goquery v1.13.0/go.mod h1:Hip5mdBL8K2wEGKJdr27sRaNwIdDajmCwB/ExUPwW+g=
-github.com/taigrr/catwalk v0.54.0-fork h1:VhFQzk97Wjd4h3Oh8uuN7dumcl/eGvkYk8e+4Ov8E+s=
-github.com/taigrr/catwalk v0.54.0-fork/go.mod h1:X1axRtrwz46qnkRkyXpj0obhCASciprQfgbaB4CR8Eo=
 github.com/alecthomas/assert/v2 v2.11.0 h1:2Q9r3ki8+JYXvGsDyBXwH3LcJ+WK5D0gc5E8vS6K3D0=
 github.com/alecthomas/assert/v2 v2.11.0/go.mod h1:Bze95FyfUr7x34QZrjL+XP+0qgp/zg8yS+TtBj1WA3k=
 github.com/alecthomas/chroma/v2 v2.27.0 h1:FodwmyOBgJULFYmDqibcp9pvfDLWdtPRh9v/r5BXYZs=
@@ -451,6 +449,8 @@ github.com/tadvi/systray v0.0.0-20190226123456-11a2b8fa57af h1:6yITBqGTE2lEeTPG0
 github.com/tadvi/systray v0.0.0-20190226123456-11a2b8fa57af/go.mod h1:4F09kP5F+am0jAwlQLddpoMDM+iewkxxt6nxUQ5nq5o=
 github.com/taigrr/animals v0.0.3 h1:ptt+D48WDt0t1K+iXUSY4/EdA7hyIZ3QTvFD2/ZMuag=
 github.com/taigrr/animals v0.0.3/go.mod h1:p/Dygvu1n5vyd5WIcigbTgVk8GILvXSZEnuOAyMWQ6o=
+github.com/taigrr/catwalk v0.54.0-fork.0.20261129071031-7df332fae85b h1:852KKjV5lL+mgrizLtML7x0QJN6ZXPWQU1yMyoxeCgM=
+github.com/taigrr/catwalk v0.54.0-fork.0.20261129071031-7df332fae85b/go.mod h1:X1axRtrwz46qnkRkyXpj0obhCASciprQfgbaB4CR8Eo=
 github.com/taigrr/colorhash v0.8.0 h1:AlPmt+NXJTxOoLl+1J6xC4dslesBvHX5rR8Zoya6los=
 github.com/taigrr/colorhash v0.8.0/go.mod h1:35hegIvmQlkp+MLhVfoMZ2WQMVyn2hbxNU4LlsI/A4U=
 github.com/taigrr/fantasy v0.31.1-fork h1:dPPP6MYFw8wdJfEnuRHjG0U5wxtmrciRVyc1vTHBQ/0=
