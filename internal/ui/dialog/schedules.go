@@ -76,6 +76,7 @@ func (s *Schedules) refreshItems() {
 	}
 	selected := s.list.Selected()
 	s.list.SetItems(items...)
+	s.list.SetFilter("")
 	if len(items) > 0 {
 		s.list.SetSelected(min(max(selected, 0), len(items)-1))
 	}
