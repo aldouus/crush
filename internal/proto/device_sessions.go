@@ -28,6 +28,8 @@ type DeviceSessionOverview struct {
 	Color     string `json:"color"`
 	Animal    string `json:"animal"`
 	Favorite  bool   `json:"favorite"`
+	// Scheduled is true when the session has an active loop or cron job.
+	Scheduled bool   `json:"scheduled,omitempty"`
 	NodeID    string `json:"node_id"`
 	NodeName  string `json:"node_name"`
 	Root      string `json:"root"`

@@ -85,12 +85,13 @@ const (
 )
 
 // sessionReady reports whether a session is waiting for review: it has
-// unread activity and is not currently busy. This is the SINGLE source
+// unread activity and is neither busy nor scheduled (both outrank unread
+// and draw their own dot). This is the SINGLE source
 // of truth for the "ready"/green predicate, shared by SessionCounts (the
 // sidebar ready tally and the green row dot) and the window attention
 // border, so the count, the dot, and the border can never disagree.
 func sessionReady(sess proto.SessionOverview) bool {
-	return sess.Unread && !sess.IsBusy
+	return sess.Unread && !sess.IsBusy && !sess.Scheduled
 }
 
 // BackgroundAttention computes the window attention signal, excluding

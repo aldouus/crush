@@ -271,6 +271,13 @@ definitions:
         type: string
       sampled_at:
         type: string
+      scheduled:
+        description: |-
+          Scheduled lists idle sessions with an active loop or cron job.
+          Sessions in Jobs are never repeated here.
+        items:
+          $ref: '#/definitions/cluster.NodeJob'
+        type: array
       sessions:
         type: integer
       uptime_seconds:
@@ -1607,6 +1614,10 @@ definitions:
         type: string
       root:
         type: string
+      scheduled:
+        description: Scheduled is true when the session has an active loop or cron
+          job.
+        type: boolean
       title:
         type: string
       unread:
@@ -2448,6 +2459,11 @@ definitions:
           context deadline exceeded". OwnerUnreachableSince is when this node
           started failing to reach the owner (unix ms; 0 if unknown).
         type: string
+      scheduled:
+        description: |-
+          Scheduled is true when the session has at least one active (not
+          paused) loop or cron wake-up on the node that owns it.
+        type: boolean
       stop_reason:
         description: |-
           StopReason is how the session's most recent turn ended (see

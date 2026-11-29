@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -224,23 +225,79 @@ func (b *Backend) DeliverRemoteSwarm(ctx context.Context, target SwarmLookupResu
 // attached workspaces, plus workspace and session totals, for the
 // cluster dashboard.
 func (b *Backend) ActiveJobs(ctx context.Context) (jobs []cluster.NodeJob, workspaces, sessions int) {
+	jobs, _, workspaces, sessions = b.NodeJobs(ctx)
+	return jobs, workspaces, sessions
+}
+
+// NodeJobs is [Backend.ActiveJobs] plus the sessions with an active
+// scheduled wake-up that are not running. A running session is only
+// reported in jobs, never in both lists.
+func (b *Backend) NodeJobs(ctx context.Context) (jobs, scheduled []cluster.NodeJob, workspaces, sessions int) {
+	active, err := b.schedules().Store().ActiveSessions()
+	if err != nil {
+		slog.Debug("Failed to read schedules for node jobs", "error", err)
+	}
+	done := make(map[string]bool)
 	for _, ws := range b.workspaces.Seq2() {
 		workspaces++
 		for _, s := range b.attachedSessionOverviews(ctx, ws) {
 			sessions++
-			if !s.IsBusy {
-				continue
-			}
-			jobs = append(jobs, cluster.NodeJob{
+			job := cluster.NodeJob{
 				SessionID:     s.ID,
 				Title:         s.Title,
 				WorkspaceRoot: ws.resolvedPath,
 				Animal:        s.Animal,
 				Color:         s.Color,
-			})
+			}
+			switch {
+			case s.IsBusy:
+				jobs = append(jobs, job)
+			case active[s.ID] && !done[s.ID]:
+				scheduled = append(scheduled, job)
+			default:
+				continue
+			}
+			done[s.ID] = true
 		}
 	}
-	return jobs, workspaces, sessions
+	if slices.ContainsFunc(slices.Collect(maps.Keys(active)), func(id string) bool { return !done[id] }) {
+		scheduled = append(scheduled, b.detachedScheduledJobs(ctx, active, done)...)
+	}
+	return jobs, scheduled, workspaces, sessions
+}
+
+// detachedScheduledJobs describes scheduled sessions whose workspace is not
+// attached, using the cached read-only peek of that workspace.
+func (b *Backend) detachedScheduledJobs(ctx context.Context, active, done map[string]bool) []cluster.NodeJob {
+	list, err := b.ListSchedules("")
+	if err != nil {
+		return nil
+	}
+	dataDirs := map[string]string{}
+	if b.registry != nil {
+		if entries, err := b.registry.List(); err == nil {
+			for _, e := range entries {
+				dataDirs[e.Root] = e.DataDir
+			}
+		}
+	}
+	var out []cluster.NodeJob
+	for _, j := range list {
+		if j.Paused || !active[j.SessionID] || done[j.SessionID] {
+			continue
+		}
+		done[j.SessionID] = true
+		job := cluster.NodeJob{SessionID: j.SessionID, Title: filepath.Base(j.WorkspaceRoot), WorkspaceRoot: j.WorkspaceRoot}
+		if dd, ok := dataDirs[j.WorkspaceRoot]; ok {
+			if ovs, _, err := b.peekCache.overviews(ctx, dd); err == nil {
+				if i := slices.IndexFunc(ovs, func(s proto.SessionOverview) bool { return s.ID == j.SessionID }); i >= 0 {
+					job.Title, job.Animal, job.Color = ovs[i].Title, ovs[i].Animal, ovs[i].Color
+				}
+			}
+		}
+		out = append(out, job)
+	}
+	return out
 }
 
 // ErrSessionNotOwned is returned when writing to a session another

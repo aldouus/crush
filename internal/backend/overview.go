@@ -142,7 +142,35 @@ func (b *Backend) listAllOverviews(ctx context.Context) ([]proto.WorkspaceOvervi
 		endPeek()
 	}
 
+	b.markScheduled(out)
 	return out, nil
+}
+
+// markScheduled flags sessions with an active scheduled wake-up. Session
+// slices may be shared with the peek cache, so a workspace's slice is
+// copied before its first change.
+func (b *Backend) markScheduled(ovs []proto.WorkspaceOverview) {
+	active, err := b.schedules().Store().ActiveSessions()
+	if err != nil {
+		slog.Debug("Failed to read schedules for overviews", "error", err)
+		return
+	}
+	if len(active) == 0 {
+		return
+	}
+	for i := range ovs {
+		copied := false
+		for j, s := range ovs[i].Sessions {
+			if !active[s.ID] || s.Scheduled {
+				continue
+			}
+			if !copied {
+				ovs[i].Sessions = slices.Clone(ovs[i].Sessions)
+				copied = true
+			}
+			ovs[i].Sessions[j].Scheduled = true
+		}
+	}
 }
 
 // peekOverviews reads detached workspaces' sessions with bounded

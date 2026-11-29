@@ -113,16 +113,21 @@ func RenderClusterDashboard(rows []cluster.NodeDashboard, width int, com *common
 		return []string{"No machines reported. Is the Crush server running?"}
 	}
 	var out []string
-	var online, jobs int
+	var online, jobs, scheduled int
 	for _, r := range rows {
 		if r.Online {
 			online++
 		}
 		if r.Stats != nil {
 			jobs += len(r.Stats.Jobs)
+			scheduled += len(scheduledOnly(r.Stats))
 		}
 	}
-	out = append(out, t.Resource.AdditionalText.Render(fmt.Sprintf("%d/%d nodes online · %d running jobs", online, len(rows), jobs)), "")
+	summary := fmt.Sprintf("%d/%d nodes online · %d running jobs", online, len(rows), jobs)
+	if scheduled > 0 {
+		summary += fmt.Sprintf(" · %d scheduled", scheduled)
+	}
+	out = append(out, t.Resource.AdditionalText.Render(summary), "")
 	if len(rows) == 1 && rows[0].Self {
 		out = append(out,
 			"No other machines yet. To add one, run here:",
@@ -173,23 +178,53 @@ func RenderClusterDashboard(rows []cluster.NodeDashboard, width int, com *common
 		}, "   "), width, "…"))
 		out = append(out, ansi.Truncate("  "+bar("DISK", s.DiskPercent, fmt.Sprintf(" (%s free)", bytesHuman(s.DiskFree)))+
 			t.Resource.AdditionalText.Render(fmt.Sprintf("   up %s · %d workspaces · %d sessions", durHuman(time.Duration(s.UptimeSeconds)*time.Second), s.Workspaces, s.Sessions)), width, "…"))
-		if len(s.Jobs) == 0 {
+		sched := scheduledOnly(s)
+		if len(s.Jobs) == 0 && len(sched) == 0 {
 			out = append(out, t.Resource.AdditionalText.Render("  idle"))
 			continue
 		}
 		for _, j := range s.Jobs {
-			title := j.Title
-			if title == "" {
-				title = j.SessionID[:min(8, len(j.SessionID))]
-			}
-			line := fmt.Sprintf("  %s %s  %s", t.Resource.BusyIcon.String(), title, t.Resource.AdditionalText.Render(home.Short(j.WorkspaceRoot)))
-			if j.Animal != "" {
-				line += t.Resource.AdditionalText.Render(" · " + j.Color + "-" + j.Animal)
-			}
-			out = append(out, ansi.Truncate(line, width, "…"))
+			out = append(out, renderNodeJob(t.Resource.BusyIcon.String(), j, width, com))
+		}
+		for _, j := range sched {
+			out = append(out, renderNodeJob(t.Resource.ScheduledIcon.String(), j, width, com))
 		}
 	}
 	return out
+}
+
+// scheduledOnly returns the node's scheduled sessions that are not also
+// running: running takes precedence, so a session is never listed twice.
+func scheduledOnly(s *cluster.NodeStats) []cluster.NodeJob {
+	if len(s.Scheduled) == 0 {
+		return nil
+	}
+	running := make(map[string]bool, len(s.Jobs))
+	for _, j := range s.Jobs {
+		running[j.SessionID] = true
+	}
+	out := make([]cluster.NodeJob, 0, len(s.Scheduled))
+	for _, j := range s.Scheduled {
+		if !running[j.SessionID] {
+			running[j.SessionID] = true
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// renderNodeJob renders one session line under a node card.
+func renderNodeJob(dot string, j cluster.NodeJob, width int, com *common.Common) string {
+	t := com.Styles
+	title := j.Title
+	if title == "" {
+		title = j.SessionID[:min(8, len(j.SessionID))]
+	}
+	line := fmt.Sprintf("  %s %s  %s", dot, title, t.Resource.AdditionalText.Render(home.Short(j.WorkspaceRoot)))
+	if j.Animal != "" {
+		line += t.Resource.AdditionalText.Render(" · " + j.Color + "-" + j.Animal)
+	}
+	return ansi.Truncate(line, width, "…")
 }
 
 func meter(pct float64, cells int) string {

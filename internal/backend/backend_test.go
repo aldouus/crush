@@ -37,6 +37,7 @@ func newTestBackend(t *testing.T) (*Backend, *atomic.Int32) {
 		shutdownFn:  func() { shutdownCount.Add(1) },
 		yoloByRoot:  make(map[string]bool),
 	}
+	b.SetSchedulePathForTest(filepath.Join(t.TempDir(), "schedules.json"))
 	return b, &shutdownCount
 }
 

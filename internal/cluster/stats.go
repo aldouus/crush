@@ -53,6 +53,9 @@ type NodeStats struct {
 	Workspaces int       `json:"workspaces"`
 	Sessions   int       `json:"sessions"`
 	Jobs       []NodeJob `json:"jobs,omitempty"`
+	// Scheduled lists idle sessions with an active loop or cron job.
+	// Sessions in Jobs are never repeated here.
+	Scheduled []NodeJob `json:"scheduled,omitempty"`
 }
 
 // FreeScore estimates spare capacity in [0,1] from CPU and memory. The

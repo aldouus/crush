@@ -23,15 +23,32 @@ func (b *Backend) schedules() *schedule.Scheduler {
 			return
 		}
 		path := schedule.DefaultPath(filepath.Dir(config.GlobalConfigData()))
-		b.scheduler = schedule.NewScheduler(schedule.NewStore(path), b.fireSchedule, nil)
+		b.scheduler = b.newScheduler(path)
 	})
 	return b.scheduler
+}
+
+func (b *Backend) newScheduler(path string) *schedule.Scheduler {
+	store := schedule.NewStore(path)
+	store.OnChange(b.publishSchedulesChanged)
+	return schedule.NewScheduler(store, b.fireSchedule, nil)
+}
+
+// publishSchedulesChanged refreshes session lists here and on other
+// cluster nodes after a schedule change, since it may flip a session's
+// Scheduled status.
+func (b *Backend) publishSchedulesChanged() {
+	if b == nil || b.attention == nil {
+		return
+	}
+	b.PublishOverviewsChanged()
+	b.forwardAttention(proto.AttentionEvent{Kind: proto.AttentionOverviews})
 }
 
 // SetSchedulePathForTest points the scheduler at path so tests never touch
 // the real user schedule file. Must be called before any schedule use.
 func (b *Backend) SetSchedulePathForTest(path string) {
-	b.scheduler = schedule.NewScheduler(schedule.NewStore(path), b.fireSchedule, nil)
+	b.scheduler = b.newScheduler(path)
 }
 
 // StartScheduler starts firing persisted scheduled wake-ups. Jobs missed
