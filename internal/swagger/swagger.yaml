@@ -1837,6 +1837,13 @@ definitions:
     properties:
       backup_path:
         type: string
+      installs:
+        description: |-
+          Installs are dependency installs started (or skipped) on the
+          destination for package dirs whose node_modules was not copied.
+        items:
+          $ref: '#/definitions/transfer.Install'
+        type: array
       plan:
         $ref: '#/definitions/transfer.Plan'
       resumed:
@@ -2745,6 +2752,23 @@ definitions:
     - ConflictRefuse
     - ConflictBackup
     - ConflictKeep
+  transfer.Install:
+    properties:
+      dir:
+        description: |-
+          Dir is the package directory relative to the project root ("."
+          for the root itself).
+        type: string
+      error:
+        description: Error explains a skipped or failed install.
+        type: string
+      status:
+        description: Status is "started", "skipped" (tool not on PATH), "ok" or "failed".
+        type: string
+      tool:
+        description: Tool is "bun" or "npm".
+        type: string
+    type: object
   transfer.Plan:
     enum:
     - fresh
