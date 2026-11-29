@@ -19,3 +19,14 @@ func TestDaemonEnvSnapshot(t *testing.T) {
 	require.NoError(t, loadDaemonEnv(path))
 	require.Equal(t, "kept", os.Getenv("CRUSH_TEST_SNAPSHOT"))
 }
+
+func TestLoadDaemonEnvSkipsMissingHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CRUSH_TEST_LOADED", "")
+	path := filepath.Join(t.TempDir(), "daemon-env.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"HOME":"/Users/nobody-does-not-exist","CRUSH_TEST_LOADED":"yes"}`), 0o600))
+	require.NoError(t, loadDaemonEnv(path))
+	require.Equal(t, home, os.Getenv("HOME"))
+	require.Equal(t, "yes", os.Getenv("CRUSH_TEST_LOADED"))
+}

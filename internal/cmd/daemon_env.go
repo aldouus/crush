@@ -76,9 +76,19 @@ func loadDaemonEnv(path string) error {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
 	for k, v := range env {
+		if k == "HOME" && !isDir(v) {
+			// A snapshot copied from another machine or OS (e.g. a macOS
+			// /Users/... HOME on Linux) must not clobber the real home.
+			continue
+		}
 		if err := os.Setenv(k, v); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func isDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }
