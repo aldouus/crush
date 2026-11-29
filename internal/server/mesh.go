@@ -32,6 +32,9 @@ const (
 	subjSwarmSend   = "crush.swarm.send."     // + node ID
 	subjSwarmCreate = "crush.swarm.create."   // + node ID
 	subjHistory     = "crush.history.search." // + node ID
+	// Session status and cancel requests, answered by the owning node.
+	subjSessionStatus = "crush.session.status." // + node ID
+	subjSessionCancel = "crush.session.cancel." // + node ID
 )
 
 const (
@@ -295,6 +298,70 @@ func (m *meshBridge) SearchRemoteHistory(ctx context.Context, nodeID string, par
 		return proto.NodeSearchHistoryResult{}, errors.New(rep.Error)
 	}
 	return rep.Result, nil
+}
+
+type sessionControlReply struct {
+	Result backend.SessionStatusInfo `json:"result"`
+	Error  string                    `json:"error,omitempty"`
+}
+
+var _ backend.SessionControlBridge = (*meshBridge)(nil)
+
+// SessionStatus asks nodeID for the status of a session it owns.
+func (m *meshBridge) SessionStatus(ctx context.Context, nodeID string, req backend.SessionControlRequest) (backend.SessionStatusInfo, error) {
+	return m.sessionControl(ctx, subjSessionStatus+nodeID, req)
+}
+
+// SessionCancel asks nodeID to cancel the current turn of a session it
+// owns.
+func (m *meshBridge) SessionCancel(ctx context.Context, nodeID string, req backend.SessionControlRequest) (backend.SessionStatusInfo, error) {
+	return m.sessionControl(ctx, subjSessionCancel+nodeID, req)
+}
+
+func (m *meshBridge) sessionControl(ctx context.Context, subj string, req backend.SessionControlRequest) (backend.SessionStatusInfo, error) {
+	data, err := json.Marshal(req)
+	if err != nil {
+		return backend.SessionStatusInfo{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	msg, err := m.mesh.Request(ctx, subj, data)
+	switch {
+	case errors.Is(err, nats.ErrNoResponders):
+		return backend.SessionStatusInfo{}, errors.New("node does not support session status/cancel (older version?)")
+	case err != nil:
+		return backend.SessionStatusInfo{}, err
+	}
+	var rep sessionControlReply
+	if err := json.Unmarshal(msg.Data, &rep); err != nil {
+		return backend.SessionStatusInfo{}, err
+	}
+	if rep.Error != "" {
+		return backend.SessionStatusInfo{}, errors.New(rep.Error)
+	}
+	return rep.Result, nil
+}
+
+// serveSessionControl answers a session status/cancel request off the
+// subscription goroutine: either may reattach a sleeping workspace.
+func (m *meshBridge) serveSessionControl(msg *nats.Msg, cancelTurn bool) {
+	go func() {
+		var req backend.SessionControlRequest
+		rep := sessionControlReply{}
+		if err := json.Unmarshal(msg.Data, &req); err != nil {
+			rep.Error = err.Error()
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			res, err := m.backend.HandleSessionControl(ctx, req, cancelTurn)
+			cancel()
+			rep.Result = res
+			if err != nil {
+				rep.Error = err.Error()
+			}
+		}
+		data, _ := json.Marshal(rep)
+		_ = msg.Respond(data)
+	}()
 }
 
 func (m *meshBridge) RemoteOverviews(ctx context.Context) backend.RemoteOverviews {
@@ -615,6 +682,8 @@ func (m *meshBridge) subscribe() error {
 				_ = msg.Respond(data)
 			}()
 		},
+		subjSessionStatus + self: func(msg *nats.Msg) { m.serveSessionControl(msg, false) },
+		subjSessionCancel + self: func(msg *nats.Msg) { m.serveSessionControl(msg, true) },
 		subjSwarmCreate + self: func(msg *nats.Msg) {
 			// Creating a workspace can be slow; answer off the
 			// subscription's goroutine so concurrent spawns don't queue.

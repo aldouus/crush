@@ -126,7 +126,31 @@ type Session struct {
 	// OwnerNode is the cluster node allowed to write this session. Empty
 	// means the node holding this database owns it.
 	OwnerNode string
+
+	// StopReason records how the session's most recent turn ended; see
+	// the StopReason constants.
+	StopReason StopReason
 }
+
+// StopReason is the persisted outcome of a session's most recent turn.
+type StopReason string
+
+const (
+	// StopReasonNone means the session has not run a turn yet.
+	StopReasonNone StopReason = ""
+	// StopReasonRunning marks a turn in progress. Found at startup, it
+	// means the server stopped mid-turn and becomes interrupted.
+	StopReasonRunning StopReason = "running"
+	// StopReasonCompleted means the turn ended normally.
+	StopReasonCompleted StopReason = "completed"
+	// StopReasonUserCanceled means the user (or a tool) canceled it.
+	StopReasonUserCanceled StopReason = "user_canceled"
+	// StopReasonError means the turn failed.
+	StopReasonError StopReason = "error"
+	// StopReasonInterrupted means the server stopped (kill, restart,
+	// crash, power loss) while the turn was running.
+	StopReasonInterrupted StopReason = "interrupted"
+)
 
 // Unread reports whether the session finished a run more recently than it
 // was last opened, i.e. it has completed work the viewer has not seen.
@@ -173,6 +197,13 @@ type Service interface {
 	FindByColorAnimal(ctx context.Context, color, animal string) ([]Session, error)
 	// MarkFinished stamps the session's most recent run completion time.
 	MarkFinished(ctx context.Context, id string) error
+	// SetStopReason records how the session's most recent turn ended
+	// (or StopReasonRunning when one starts).
+	SetStopReason(ctx context.Context, id string, reason StopReason) error
+	// MarkInterrupted turns every leftover StopReasonRunning marker
+	// owned here into StopReasonInterrupted. Called once at startup,
+	// before any turn can run, and returns the affected session ids.
+	MarkInterrupted(ctx context.Context) ([]string, error)
 	// MarkSeen stamps the time the viewing client last opened the session,
 	// clearing its unread state.
 	MarkSeen(ctx context.Context, id string) error
@@ -511,6 +542,22 @@ func (s *service) MarkFinished(ctx context.Context, id string) error {
 	return nil
 }
 
+func (s *service) SetStopReason(ctx context.Context, id string, reason StopReason) error {
+	if err := s.q.SetSessionStopReason(ctx, db.SetSessionStopReasonParams{ID: id, StopReason: string(reason)}); err != nil {
+		return fmt.Errorf("setting session stop reason: %w", err)
+	}
+	s.publishByID(ctx, id)
+	return nil
+}
+
+func (s *service) MarkInterrupted(ctx context.Context) ([]string, error) {
+	ids, err := s.q.MarkInterruptedSessions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("marking interrupted sessions: %w", err)
+	}
+	return ids, nil
+}
+
 func (s *service) MarkSeen(ctx context.Context, id string) error {
 	if err := s.q.MarkSessionSeen(ctx, id); err != nil {
 		return fmt.Errorf("marking session seen: %w", err)
@@ -590,6 +637,7 @@ func (s *service) fromDBItem(item db.Session) Session {
 		ModelRef:         item.ModelRef.String,
 		MovedToNode:      item.MovedToNode.String,
 		OwnerNode:        item.OwnerNode.String,
+		StopReason:       StopReason(item.StopReason),
 	}
 }
 

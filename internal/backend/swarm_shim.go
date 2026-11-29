@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"time"
 
 	"github.com/taigrr/crush/internal/agent/tools"
 	"github.com/taigrr/crush/internal/message"
@@ -245,4 +246,74 @@ func (s *swarmShim) ListSchedules(sessionID string) ([]schedule.Job, error) {
 
 func (s *swarmShim) DeleteSchedule(id, ownerSessionID string) error {
 	return s.b.DeleteSchedule(id, ownerSessionID)
+}
+
+// SessionStatus implements tools.SessionControlBackend.
+func (s *swarmShim) SessionStatus(ctx context.Context, addr string) (tools.SessionStatus, error) {
+	info, err := s.b.SessionStatusByAddress(ctx, addr)
+	return toToolSessionStatus(info), err
+}
+
+// CancelSession implements tools.SessionControlBackend.
+func (s *swarmShim) CancelSession(ctx context.Context, addr string) (tools.SessionStatus, error) {
+	info, err := s.b.CancelSessionByAddress(ctx, addr)
+	return toToolSessionStatus(info), err
+}
+
+// ListSessions implements tools.SessionControlBackend.
+func (s *swarmShim) ListSessions(ctx context.Context, stopReason string, busyOnly bool) ([]tools.SessionListEntry, error) {
+	entries, err := s.b.ListSessionStatuses(ctx, SessionListFilter{StopReason: stopReason, BusyOnly: busyOnly})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tools.SessionListEntry, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, tools.SessionListEntry{
+			SessionID:     e.SessionID,
+			Address:       e.Address,
+			Title:         e.Title,
+			WorkspaceRoot: e.WorkspaceRoot,
+			NodeName:      e.NodeName,
+			Attached:      e.Attached,
+			Busy:          e.Busy,
+			LastActivity:  unixTime(e.LastActivity),
+			StopReason:    e.StopReason,
+			ReadOnly:      e.ReadOnly,
+		})
+	}
+	return out, nil
+}
+
+func toToolSessionStatus(info SessionStatusInfo) tools.SessionStatus {
+	st := tools.SessionStatus{
+		SessionID:     info.SessionID,
+		Address:       info.Address,
+		Title:         info.Title,
+		WorkspaceID:   info.WorkspaceID,
+		WorkspaceRoot: info.WorkspaceRoot,
+		NodeID:        info.NodeID,
+		NodeName:      info.NodeName,
+		Busy:          info.Busy,
+		QueuedPrompts: info.QueuedPrompts,
+		LastActivity:  unixTime(info.LastActivity),
+		Archived:      info.Archived,
+		StopReason:    info.StopReason,
+		Canceled:      info.Canceled,
+	}
+	for _, t := range info.RunningTools {
+		st.RunningTools = append(st.RunningTools, tools.SessionRunningTool{Name: t.Name, StartedAt: time.UnixMilli(t.StartedAt)})
+	}
+	if p := info.Pending; p != nil {
+		st.PendingPermissions = len(p.Permissions)
+		st.PendingQuestions = len(p.Questions)
+	}
+	return st
+}
+
+// unixTime converts a unix-seconds timestamp, treating 0 as unset.
+func unixTime(sec int64) time.Time {
+	if sec == 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
 }

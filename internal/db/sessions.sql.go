@@ -48,7 +48,7 @@ INSERT INTO sessions (
     ?9,
     strftime('%s', 'now'),
     strftime('%s', 'now')
-) RETURNING id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node
+) RETURNING id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node, stop_reason
 `
 
 type CreateSessionParams struct {
@@ -100,6 +100,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		&i.ModelRef,
 		&i.MovedToNode,
 		&i.OwnerNode,
+		&i.StopReason,
 	)
 	return i, err
 }
@@ -115,7 +116,7 @@ func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 }
 
 const findSessionsByColorAnimal = `-- name: FindSessionsByColorAnimal :many
-SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node
+SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node, stop_reason
 FROM sessions
 WHERE color = ? AND animal = ? AND archived_at IS NULL
 `
@@ -158,6 +159,7 @@ func (q *Queries) FindSessionsByColorAnimal(ctx context.Context, arg FindSession
 			&i.ModelRef,
 			&i.MovedToNode,
 			&i.OwnerNode,
+			&i.StopReason,
 		); err != nil {
 			return nil, err
 		}
@@ -173,7 +175,7 @@ func (q *Queries) FindSessionsByColorAnimal(ctx context.Context, arg FindSession
 }
 
 const getLastSession = `-- name: GetLastSession :one
-SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node
+SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node, stop_reason
 FROM sessions
 ORDER BY updated_at DESC
 LIMIT 1
@@ -206,12 +208,13 @@ func (q *Queries) GetLastSession(ctx context.Context) (Session, error) {
 		&i.ModelRef,
 		&i.MovedToNode,
 		&i.OwnerNode,
+		&i.StopReason,
 	)
 	return i, err
 }
 
 const getSessionByID = `-- name: GetSessionByID :one
-SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node
+SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node, stop_reason
 FROM sessions
 WHERE id = ? LIMIT 1
 `
@@ -243,12 +246,13 @@ func (q *Queries) GetSessionByID(ctx context.Context, id string) (Session, error
 		&i.ModelRef,
 		&i.MovedToNode,
 		&i.OwnerNode,
+		&i.StopReason,
 	)
 	return i, err
 }
 
 const listArchivedSessions = `-- name: ListArchivedSessions :many
-SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node
+SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node, stop_reason
 FROM sessions
 WHERE parent_session_id is NULL
   AND archived_at IS NOT NULL
@@ -288,6 +292,7 @@ func (q *Queries) ListArchivedSessions(ctx context.Context) ([]Session, error) {
 			&i.ModelRef,
 			&i.MovedToNode,
 			&i.OwnerNode,
+			&i.StopReason,
 		); err != nil {
 			return nil, err
 		}
@@ -303,7 +308,7 @@ func (q *Queries) ListArchivedSessions(ctx context.Context) ([]Session, error) {
 }
 
 const listSessions = `-- name: ListSessions :many
-SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node
+SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node, stop_reason
 FROM sessions
 WHERE parent_session_id is NULL
   AND archived_at IS NULL
@@ -343,6 +348,7 @@ func (q *Queries) ListSessions(ctx context.Context) ([]Session, error) {
 			&i.ModelRef,
 			&i.MovedToNode,
 			&i.OwnerNode,
+			&i.StopReason,
 		); err != nil {
 			return nil, err
 		}
@@ -365,6 +371,38 @@ WHERE color IS NULL OR animal IS NULL OR color = '' OR animal = ''
 
 func (q *Queries) ListSessionsMissingSwarmIdentity(ctx context.Context) ([]string, error) {
 	rows, err := q.query(ctx, q.listSessionsMissingSwarmIdentityStmt, listSessionsMissingSwarmIdentity)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markInterruptedSessions = `-- name: MarkInterruptedSessions :many
+UPDATE sessions
+SET stop_reason = 'interrupted'
+WHERE stop_reason = 'running' AND owner_node IS NULL
+RETURNING id
+`
+
+// A 'running' marker at startup means the server stopped mid-turn
+// (kill, restart, crash, power loss). Only sessions owned here.
+func (q *Queries) MarkInterruptedSessions(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.markInterruptedSessionsStmt, markInterruptedSessions)
 	if err != nil {
 		return nil, err
 	}
@@ -489,6 +527,22 @@ func (q *Queries) SetSessionOwner(ctx context.Context, arg SetSessionOwnerParams
 	return err
 }
 
+const setSessionStopReason = `-- name: SetSessionStopReason :exec
+UPDATE sessions
+SET stop_reason = ?1
+WHERE id = ?2
+`
+
+type SetSessionStopReasonParams struct {
+	StopReason string `json:"stop_reason"`
+	ID         string `json:"id"`
+}
+
+func (q *Queries) SetSessionStopReason(ctx context.Context, arg SetSessionStopReasonParams) error {
+	_, err := q.exec(ctx, q.setSessionStopReasonStmt, setSessionStopReason, arg.StopReason, arg.ID)
+	return err
+}
+
 const setSessionSwarmIdentity = `-- name: SetSessionSwarmIdentity :execrows
 UPDATE sessions
 SET color = ?,
@@ -556,7 +610,7 @@ SET
     cost = ?,
     todos = ?
 WHERE id = ?
-RETURNING id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node
+RETURNING id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, worktree_id, forked_from_snapshot_id, archived_at, working_dir, last_finished_at, last_seen_at, color, animal, favorite, model_ref, moved_to_node, owner_node, stop_reason
 `
 
 type UpdateSessionParams struct {
@@ -604,6 +658,7 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) (S
 		&i.ModelRef,
 		&i.MovedToNode,
 		&i.OwnerNode,
+		&i.StopReason,
 	)
 	return i, err
 }

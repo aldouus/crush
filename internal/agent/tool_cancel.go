@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/taigrr/crush/internal/agent/tools"
 	"github.com/taigrr/crush/internal/permission"
@@ -30,6 +32,55 @@ type toolCancelRegistry struct {
 	// tool calls that start before the request is satisfied are signaled
 	// on registration.
 	bgPending map[string]bool
+	// running records which tools are executing, per session, for
+	// status reporting.
+	running map[string]map[uint64]RunningTool
+}
+
+// RunningTool describes a tool call currently executing in a session.
+type RunningTool struct {
+	Name       string
+	ToolCallID string
+	StartedAt  time.Time
+}
+
+// track records call as running in sessionID until the returned func is
+// called.
+func (r *toolCancelRegistry) track(sessionID string, call fantasy.ToolCall) func() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running == nil {
+		r.running = make(map[string]map[uint64]RunningTool)
+	}
+	calls := r.running[sessionID]
+	if calls == nil {
+		calls = make(map[uint64]RunningTool)
+		r.running[sessionID] = calls
+	}
+	r.nextID++
+	id := r.nextID
+	calls[id] = RunningTool{Name: call.Name, ToolCallID: call.ID, StartedAt: time.Now()}
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(calls, id)
+		if len(r.running[sessionID]) == 0 {
+			delete(r.running, sessionID)
+		}
+	}
+}
+
+// runningTools lists the tool calls executing in sessionID, oldest
+// first.
+func (r *toolCancelRegistry) runningTools(sessionID string) []RunningTool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]RunningTool, 0, len(r.running[sessionID]))
+	for _, t := range r.running[sessionID] {
+		out = append(out, t)
+	}
+	slices.SortFunc(out, func(a, b RunningTool) int { return a.StartedAt.Compare(b.StartedAt) })
+	return out
 }
 
 type sessionToolCalls struct {
@@ -169,6 +220,11 @@ func (a *sessionAgent) CancelToolCalls(sessionID string) int {
 	return a.toolCancels.cancel(sessionID)
 }
 
+// RunningTools lists the tool calls currently executing in sessionID.
+func (a *sessionAgent) RunningTools(sessionID string) []RunningTool {
+	return a.toolCancels.runningTools(sessionID)
+}
+
 // wrapToolsWithUserCancel makes each tool's execution individually
 // cancelable through registry for sessionID.
 func wrapToolsWithUserCancel(agentTools []fantasy.AgentTool, registry *toolCancelRegistry, sessionID string) []fantasy.AgentTool {
@@ -195,6 +251,7 @@ func (t *userCancelableTool) Run(parentCtx context.Context, call fantasy.ToolCal
 	ctx = tools.WithBackgroundRequest(ctx, bg)
 	unregister := t.registry.register(t.sessionID, cancel, bg)
 	defer unregister()
+	defer t.registry.track(t.sessionID, call)()
 
 	resp, err := t.AgentTool.Run(ctx, call)
 	if !errors.Is(context.Cause(ctx), errToolCanceledByUser) || parentCtx.Err() != nil {
