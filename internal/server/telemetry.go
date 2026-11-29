@@ -45,7 +45,7 @@ func (t *telemetry) localStats(ctx context.Context) cluster.NodeStats {
 	node := t.bridge.node
 	s := cluster.CollectStats(ctx, "")
 	s.NodeID, s.Name, s.Version = node.Identity().ID, node.Identity().Name, node.Version()
-	s.Jobs, s.Workspaces, s.Sessions = t.bridge.backend.ActiveJobs(ctx)
+	s.Jobs, s.Scheduled, s.Workspaces, s.Sessions = t.bridge.backend.NodeJobs(ctx)
 	return s
 }
 

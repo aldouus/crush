@@ -218,6 +218,7 @@ type Styles struct {
 		OfflineIcon     lipgloss.Style // Offline/unstarted/stopped status icon
 		DisabledIcon    lipgloss.Style // Disabled status icon
 		BusyIcon        lipgloss.Style // Busy/starting status icon
+		ScheduledIcon   lipgloss.Style // Session with an active loop or cron wake-up
 		ErrorIcon       lipgloss.Style // Error status icon
 		WarningIcon     lipgloss.Style // Warning status icon
 		OnlineIcon      lipgloss.Style // Online/ready status icon

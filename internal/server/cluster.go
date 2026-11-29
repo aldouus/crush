@@ -462,7 +462,7 @@ func (s *Server) standaloneRow(ctx context.Context) cluster.NodeDashboard {
 	id := s.cluster.Identity()
 	st := cluster.CollectStats(ctx, "")
 	st.NodeID, st.Name, st.Version = id.ID, id.Name, s.cluster.Version()
-	st.Jobs, st.Workspaces, st.Sessions = s.backend.ActiveJobs(ctx)
+	st.Jobs, st.Scheduled, st.Workspaces, st.Sessions = s.backend.NodeJobs(ctx)
 	return cluster.NodeDashboard{
 		Member:    cluster.Member{NodeID: id.ID, Name: id.Name, Version: s.cluster.Version()},
 		Self:      true,

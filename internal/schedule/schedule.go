@@ -222,6 +222,52 @@ type Store struct {
 	jobs []Job
 	// loaded is true once jobs reflects the file contents.
 	loaded bool
+	// active counts each session's non-paused jobs, kept in sync with
+	// jobs so status lookups never touch the file.
+	active map[string]int
+	// onChange runs after every successful mutation.
+	onChange func()
+}
+
+// OnChange registers fn to run (outside the store lock) after jobs are
+// added, removed, paused, resumed, or fired.
+func (s *Store) OnChange(fn func()) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+// ActiveSessions returns the IDs of sessions with at least one non-paused
+// job.
+func (s *Store) ActiveSessions() (map[string]bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(s.active))
+	for id := range s.active {
+		out[id] = true
+	}
+	return out, nil
+}
+
+func (s *Store) reindexLocked() {
+	s.active = make(map[string]int)
+	for _, j := range s.jobs {
+		if !j.Paused {
+			s.active[j.SessionID]++
+		}
+	}
+}
+
+func (s *Store) changed() {
+	s.mu.Lock()
+	fn := s.onChange
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // DefaultPath returns the schedule file path inside dataDir.
@@ -251,11 +297,13 @@ func (s *Store) loadLocked() error {
 		}
 		s.jobs = jobs
 	}
+	s.reindexLocked()
 	s.loaded = true
 	return nil
 }
 
 func (s *Store) saveLocked() error {
+	s.reindexLocked()
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
@@ -284,6 +332,14 @@ func (s *Store) List() ([]Job, error) {
 
 // Add persists a new job.
 func (s *Store) Add(j Job) error {
+	err := s.add(j)
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func (s *Store) add(j Job) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
@@ -301,6 +357,14 @@ func (s *Store) Remove(id string) error {
 // Update mutates the job with id via fn. When fn returns false the job is
 // deleted instead.
 func (s *Store) Update(id string, fn func(*Job) bool) error {
+	err := s.update(id, fn)
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func (s *Store) update(id string, fn func(*Job) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {

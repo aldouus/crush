@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -53,6 +54,9 @@ type NodeStats struct {
 	Workspaces int       `json:"workspaces"`
 	Sessions   int       `json:"sessions"`
 	Jobs       []NodeJob `json:"jobs,omitempty"`
+	// Scheduled lists idle sessions with an active loop or cron job.
+	// Sessions in Jobs are never repeated here.
+	Scheduled []NodeJob `json:"scheduled,omitempty"`
 }
 
 // FreeScore estimates spare capacity in [0,1] from CPU and memory. The
@@ -93,7 +97,7 @@ func CollectStats(ctx context.Context, diskPath string) NodeStats {
 	if diskPath == "" {
 		diskPath, _ = os.UserHomeDir()
 	}
-	if diskPath != "" {
+	if diskPath = existingDir(diskPath); diskPath != "" {
 		if du, err := disk.UsageWithContext(ctx, diskPath); err == nil {
 			s.DiskPath, s.DiskTotal, s.DiskFree, s.DiskPercent = diskPath, du.Total, du.Free, du.UsedPercent
 		}
@@ -102,6 +106,26 @@ func CollectStats(ctx context.Context, diskPath string) NodeStats {
 		s.UptimeSeconds = up
 	}
 	return s
+}
+
+// existingDir returns path or its nearest existing ancestor, so a stale
+// path (e.g. a HOME copied from another OS) still reports the filesystem
+// it would live on instead of nothing.
+func existingDir(path string) string {
+	if path == "" {
+		return ""
+	}
+	path = filepath.Clean(path)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return ""
+		}
+		path = parent
+	}
 }
 
 // NodeDashboard is one row of the cluster dashboard.

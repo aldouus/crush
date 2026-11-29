@@ -276,6 +276,9 @@ type SessionOverview struct {
 	// session.StopReason): "", running, completed, user_canceled, error,
 	// or interrupted.
 	StopReason string `json:"stop_reason,omitempty"`
+	// Scheduled is true when the session has at least one active (not
+	// paused) loop or cron wake-up on the node that owns it.
+	Scheduled bool `json:"scheduled,omitempty"`
 }
 
 // WorkspaceOverview groups a workspace's sessions for the picker. Attached

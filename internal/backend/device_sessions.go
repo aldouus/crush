@@ -744,7 +744,7 @@ func (b *Backend) flattenOverviews(overviews []proto.WorkspaceOverview) ([]proto
 		for _, s := range ov.Sessions {
 			d := proto.DeviceSessionOverview{
 				ID: s.ID, Title: s.Title, UpdatedAt: s.UpdatedAt, IsBusy: s.IsBusy, Unread: s.Unread,
-				Color: s.Color, Animal: s.Animal, Favorite: s.Favorite,
+				Color: s.Color, Animal: s.Animal, Favorite: s.Favorite, Scheduled: s.Scheduled,
 				NodeID: nodeID, NodeName: nodeName, Root: ov.Root, DataDir: ov.DataDir,
 				WorkspaceID: ov.WorkspaceID, Attached: ov.Attached,
 			}

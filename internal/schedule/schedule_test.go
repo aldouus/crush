@@ -202,3 +202,49 @@ func TestWakePromptMarked(t *testing.T) {
 	require.Contains(t, p, "run 1 of 3")
 	require.Contains(t, p, "check CI")
 }
+
+func TestActiveSessionsIndex(t *testing.T) {
+	t.Parallel()
+	s, clock, _, path := newTestScheduler(t)
+	var changes int
+	var mu sync.Mutex
+	s.Store().OnChange(func() { mu.Lock(); changes++; mu.Unlock() })
+	changed := func() int { mu.Lock(); defer mu.Unlock(); return changes }
+
+	active, err := s.Store().ActiveSessions()
+	require.NoError(t, err)
+	require.Empty(t, active)
+
+	a, err := NewLoop(LoopSpec{SessionID: "a", Prompt: "x", Every: time.Minute}, clock.Now())
+	require.NoError(t, err)
+	b, err := NewCron(CronSpec{SessionID: "b", Prompt: "x", Expr: "@daily"}, clock.Now())
+	require.NoError(t, err)
+	require.NoError(t, s.Add(a))
+	require.NoError(t, s.Add(b))
+	require.Equal(t, 2, changed())
+
+	active, err = s.Store().ActiveSessions()
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"a": true, "b": true}, active)
+
+	require.NoError(t, s.SetPaused(b.ID, true))
+	require.Equal(t, 3, changed())
+	active, _ = s.Store().ActiveSessions()
+	require.Equal(t, map[string]bool{"a": true}, active, "paused job is not scheduled")
+
+	require.NoError(t, s.SetPaused(b.ID, false))
+	active, _ = s.Store().ActiveSessions()
+	require.True(t, active["b"])
+
+	clock.Advance(time.Minute)
+	s.Tick(t.Context())
+	require.Equal(t, 5, changed(), "firing a job reports a change")
+
+	require.NoError(t, s.Remove(a.ID))
+	active, _ = s.Store().ActiveSessions()
+	require.Equal(t, map[string]bool{"b": true}, active)
+
+	reloaded, err := NewStore(path).ActiveSessions()
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"b": true}, reloaded, "index rebuilt on load")
+}

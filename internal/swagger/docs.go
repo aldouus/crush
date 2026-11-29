@@ -7358,6 +7358,13 @@ const docTemplate = `{
                 "sampled_at": {
                     "type": "string"
                 },
+                "scheduled": {
+                    "description": "Scheduled lists idle sessions with an active loop or cron job.\nSessions in Jobs are never repeated here.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/cluster.NodeJob"
+                    }
+                },
                 "sessions": {
                     "type": "integer"
                 },
@@ -9140,6 +9147,10 @@ const docTemplate = `{
                 "root": {
                     "type": "string"
                 },
+                "scheduled": {
+                    "description": "Scheduled is true when the session has an active loop or cron job.",
+                    "type": "boolean"
+                },
                 "title": {
                     "type": "string"
                 },
@@ -10291,6 +10302,10 @@ const docTemplate = `{
                 "replica_reason": {
                     "description": "ReplicaReason explains a ReadOnly replica, e.g. \"owner unreachable:\ncontext deadline exceeded\". OwnerUnreachableSince is when this node\nstarted failing to reach the owner (unix ms; 0 if unknown).",
                     "type": "string"
+                },
+                "scheduled": {
+                    "description": "Scheduled is true when the session has at least one active (not\npaused) loop or cron wake-up on the node that owns it.",
+                    "type": "boolean"
                 },
                 "stop_reason": {
                     "description": "StopReason is how the session's most recent turn ended (see\nsession.StopReason): \"\", running, completed, user_canceled, error,\nor interrupted.",
