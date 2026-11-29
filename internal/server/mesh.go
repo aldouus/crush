@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -26,8 +27,9 @@ import (
 const (
 	subjAttention   = "crush.attention"
 	subjSwarmLookup = "crush.swarm.lookup"
-	subjSwarmSend   = "crush.swarm.send."   // + node ID
-	subjSwarmCreate = "crush.swarm.create." // + node ID
+	subjSwarmSend   = "crush.swarm.send."     // + node ID
+	subjSwarmCreate = "crush.swarm.create."   // + node ID
+	subjHistory     = "crush.history.search." // + node ID
 )
 
 const (
@@ -53,6 +55,16 @@ type meshBridge struct {
 	view    remoteView
 	repl    *replicator
 	creds   *credsSync
+
+	historyOnce sync.Once
+	historySem  chan struct{}
+}
+
+// historySlots is the semaphore bounding concurrent remote history
+// searches served by this node.
+func (m *meshBridge) historySlots() chan struct{} {
+	m.historyOnce.Do(func() { m.historySem = make(chan struct{}, maxConcurrentHistorySearches) })
+	return m.historySem
 }
 
 var _ backend.ClusterBridge = (*meshBridge)(nil)
@@ -185,6 +197,53 @@ func (m *meshBridge) SwarmCreate(ctx context.Context, nodeID string, req backend
 	}
 	if rep.Error != "" {
 		return backend.SwarmLookupResult{}, errors.New(rep.Error)
+	}
+	return rep.Result, nil
+}
+
+type historySearchReply struct {
+	Result proto.NodeSearchHistoryResult `json:"result"`
+	Error  string                        `json:"error,omitempty"`
+	// TimedOut marks an Error caused by the answering node's own budget.
+	TimedOut bool `json:"timed_out,omitempty"`
+}
+
+// Remote history searches scan every workspace database, so a node runs
+// only a few at once and refuses the rest rather than queueing them.
+// Each gets slightly less than the caller's budget so a slow search
+// still answers (as timed out) before the caller stops listening.
+const (
+	maxConcurrentHistorySearches = 4
+	remoteHistoryBudget          = backend.NodeHistoryDeadline - 500*time.Millisecond
+)
+
+var _ backend.HistorySearchBridge = (*meshBridge)(nil)
+
+// SearchRemoteHistory runs a history search on nodeID. The caller bounds
+// ctx; the answering node also stops at [backend.NodeHistoryDeadline].
+func (m *meshBridge) SearchRemoteHistory(ctx context.Context, nodeID string, params proto.NodeSearchHistoryParams) (proto.NodeSearchHistoryResult, error) {
+	data, err := json.Marshal(params)
+	if err != nil {
+		return proto.NodeSearchHistoryResult{}, err
+	}
+	msg, err := m.mesh.Request(ctx, subjHistory+nodeID, data)
+	switch {
+	case errors.Is(err, nats.ErrTimeout):
+		return proto.NodeSearchHistoryResult{}, fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+	case errors.Is(err, nats.ErrNoResponders):
+		return proto.NodeSearchHistoryResult{}, errors.New("node does not support cluster history search (older version?)")
+	case err != nil:
+		return proto.NodeSearchHistoryResult{}, err
+	}
+	var rep historySearchReply
+	if err := json.Unmarshal(msg.Data, &rep); err != nil {
+		return proto.NodeSearchHistoryResult{}, err
+	}
+	if rep.TimedOut {
+		return proto.NodeSearchHistoryResult{}, fmt.Errorf("%w: %s", context.DeadlineExceeded, rep.Error)
+	}
+	if rep.Error != "" {
+		return proto.NodeSearchHistoryResult{}, errors.New(rep.Error)
 	}
 	return rep.Result, nil
 }
@@ -478,6 +537,34 @@ func (m *meshBridge) subscribe() error {
 			}
 			data, _ := json.Marshal(rep)
 			_ = msg.Respond(data)
+		},
+		subjHistory + self: func(msg *nats.Msg) {
+			select {
+			case m.historySlots() <- struct{}{}:
+			default:
+				data, _ := json.Marshal(historySearchReply{Error: "node busy with other history searches"})
+				_ = msg.Respond(data)
+				return
+			}
+			go func() {
+				defer func() { <-m.historySlots() }()
+				var req proto.NodeSearchHistoryParams
+				rep := historySearchReply{}
+				if err := json.Unmarshal(msg.Data, &req); err != nil {
+					rep.Error = err.Error()
+				} else {
+					ctx, cancel := context.WithTimeout(context.Background(), remoteHistoryBudget)
+					res, err := m.backend.SearchNodeHistory(ctx, req)
+					cancel()
+					rep.Result = res
+					if err != nil {
+						rep.Error = err.Error()
+						rep.TimedOut = errors.Is(err, context.DeadlineExceeded)
+					}
+				}
+				data, _ := json.Marshal(rep)
+				_ = msg.Respond(data)
+			}()
 		},
 		subjSwarmCreate + self: func(msg *nats.Msg) {
 			// Creating a workspace can be slow; answer off the

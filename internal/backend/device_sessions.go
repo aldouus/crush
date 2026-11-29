@@ -410,8 +410,16 @@ func (b *Backend) SearchNodeHistory(ctx context.Context, params proto.NodeSearch
 	}
 	sources, ids, closeAll := b.historySources(embParams)
 	defer closeAll()
-	res, err := historysearch.SearchAcross(ctx, sources, params.Query,
-		historysearch.Scope(params.Scope), nil, candidateLimit, sessionLimit)
+	if params.Root != "" {
+		sources = slices.DeleteFunc(sources, func(s historysearch.Source) bool { return s.Root != params.Root })
+	}
+	res, err := historysearch.SearchAcrossOpts(ctx, sources, params.Query, historysearch.CrossOptions{
+		Scope:           historysearch.Scope(params.Scope),
+		Semantic:        params.Semantic,
+		CandidateLimit:  candidateLimit,
+		SessionLimit:    sessionLimit,
+		ExcludeArchived: params.ExcludeArchived,
+	})
 	if err != nil {
 		return proto.NodeSearchHistoryResult{}, err
 	}

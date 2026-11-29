@@ -9374,14 +9374,26 @@ const docTemplate = `{
         "proto.NodeSearchHistoryParams": {
             "type": "object",
             "properties": {
+                "exclude_archived": {
+                    "description": "ExcludeArchived drops hits from archived sessions.",
+                    "type": "boolean"
+                },
                 "limit": {
                     "type": "integer"
                 },
                 "query": {
                     "type": "string"
                 },
+                "root": {
+                    "description": "Root, when set, limits the search to workspaces rooted at Root.",
+                    "type": "string"
+                },
                 "scope": {
                     "type": "string"
+                },
+                "semantic": {
+                    "description": "Semantic overrides the hybrid_search default (nil = config).",
+                    "type": "boolean"
                 }
             }
         },
@@ -9802,6 +9814,10 @@ const docTemplate = `{
             "properties": {
                 "all_workspaces": {
                     "description": "AllWorkspaces opts into cross-workspace fan-out: when true the\nbackend also searches every other known workspace (attached and\nregistry-detached) and merges the results. When false (the\ndefault) only the requested workspace is searched — the fast path.",
+                    "type": "boolean"
+                },
+                "exclude_archived": {
+                    "description": "ExcludeArchived drops hits from archived sessions (default: keep\nthem). Honored by the cross-workspace search.",
                     "type": "boolean"
                 },
                 "limit": {

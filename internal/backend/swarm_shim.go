@@ -102,35 +102,68 @@ func (s *swarmShim) CreateSessionInWorkspaceAtPath(ctx context.Context, path, ti
 // workspace (attached and registry-detached) and returns the merged,
 // per-session result mapped into the tool-facing type so the tools
 // package needn't import backend/proto.
-func (s *swarmShim) SearchAllWorkspaces(ctx context.Context, requestingWorkspaceID, query, scope string, semantic *bool, limit int) (tools.CrossWorkspaceResult, error) {
+func (s *swarmShim) SearchAllWorkspaces(ctx context.Context, requestingWorkspaceID, query, scope string, semantic *bool, includeArchived bool, limit int) (tools.CrossWorkspaceResult, error) {
 	res, err := s.b.searchAllWorkspaces(ctx, requestingWorkspaceID, proto.SearchHistoryParams{
-		Query:         query,
-		Scope:         scope,
-		Semantic:      semantic,
-		Limit:         limit,
-		AllWorkspaces: true,
+		Query:           query,
+		Scope:           scope,
+		Semantic:        semantic,
+		Limit:           limit,
+		AllWorkspaces:   true,
+		ExcludeArchived: !includeArchived,
 	})
 	if err != nil {
 		return tools.CrossWorkspaceResult{}, err
 	}
 	hits := make([]tools.CrossWorkspaceHit, 0, len(res.Hits))
 	for _, h := range res.Hits {
-		hits = append(hits, tools.CrossWorkspaceHit{
-			SessionID:     h.SessionID,
-			SessionTitle:  h.SessionTitle,
-			WorkspaceRoot: h.WorkspaceRoot,
-			Match:         h.Match,
-			Snippet:       h.Snippet,
-			MessageID:     h.MessageID,
-			Role:          h.Role,
-			CreatedAt:     h.CreatedAt,
-		})
+		hits = append(hits, toolCrossHit(h))
 	}
 	return tools.CrossWorkspaceResult{
 		Hits:         hits,
 		Total:        res.Total,
 		SemanticUsed: res.SemanticUsed,
 	}, nil
+}
+
+func toolCrossHit(h proto.SessionHit) tools.CrossWorkspaceHit {
+	return tools.CrossWorkspaceHit{
+		SessionID:     h.SessionID,
+		SessionTitle:  h.SessionTitle,
+		WorkspaceRoot: h.WorkspaceRoot,
+		Match:         h.Match,
+		Snippet:       h.Snippet,
+		MessageID:     h.MessageID,
+		Role:          h.Role,
+		CreatedAt:     h.CreatedAt,
+	}
+}
+
+// SearchClusterHistory implements tools.ClusterHistorySearcher.
+func (s *swarmShim) SearchClusterHistory(ctx context.Context, requestingWorkspaceID string, q tools.ClusterHistoryQuery) (tools.ClusterHistoryResult, error) {
+	res, err := s.b.SearchClusterHistory(ctx, requestingWorkspaceID, ClusterHistoryParams{
+		Query:           q.Query,
+		Scope:           q.Scope,
+		Semantic:        q.Semantic,
+		IncludeArchived: q.IncludeArchived,
+		AllWorkspaces:   q.AllWorkspaces,
+		Nodes:           q.Nodes,
+		Limit:           q.Limit,
+		Offset:          q.Offset,
+	})
+	out := tools.ClusterHistoryResult{
+		Total:        res.Total,
+		Offset:       res.Offset,
+		SemanticUsed: res.SemanticUsed,
+		Hits:         make([]tools.ClusterHistoryHit, 0, len(res.Hits)),
+		Nodes:        make([]tools.NodeSearchStatus, 0, len(res.Nodes)),
+	}
+	for _, h := range res.Hits {
+		out.Hits = append(out.Hits, tools.ClusterHistoryHit{CrossWorkspaceHit: toolCrossHit(h.SessionHit), NodeID: h.NodeID, NodeName: h.NodeName})
+	}
+	for _, n := range res.Nodes {
+		out.Nodes = append(out.Nodes, tools.NodeSearchStatus{NodeID: n.NodeID, Name: n.Name, Status: n.Status, Error: n.Error, Total: n.Total})
+	}
+	return out, err
 }
 
 // ClusterActive implements tools.ClusterBackend.
