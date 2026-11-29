@@ -10,6 +10,7 @@ import (
 	"github.com/taigrr/crush/internal/db"
 	"github.com/taigrr/crush/internal/message"
 	"github.com/taigrr/crush/internal/proto"
+	"github.com/taigrr/crush/internal/registry"
 	"github.com/taigrr/crush/internal/session"
 	"github.com/taigrr/crush/internal/sessionimport"
 )
@@ -123,8 +124,9 @@ func (b *Backend) registryDataDirForRoot(root string) (dataDir string, found boo
 	if err != nil {
 		return "", false, err
 	}
+	canon := registry.CanonicalPath(root)
 	for _, e := range entries {
-		if e.Root == root {
+		if e.Root == root || e.Root == canon {
 			return e.DataDir, true, nil
 		}
 	}
@@ -138,8 +140,9 @@ func (b *Backend) registryDataDirForRoot(root string) (dataDir string, found boo
 // database already open in this process. The returned *Workspace may have a
 // nil App if it is mid-teardown; callers must check before dereferencing.
 func (b *Backend) attachedByRoot(root string) (*Workspace, bool) {
+	canon := registry.CanonicalPath(root)
 	for _, ws := range b.workspaces.Seq2() {
-		if ws.resolvedPath == root {
+		if ws.resolvedPath == root || ws.resolvedPath == canon {
 			return ws, true
 		}
 	}

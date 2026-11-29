@@ -91,6 +91,7 @@ func (s *Store) Add(e Entry) error {
 	if e.Root == "" {
 		return nil
 	}
+	e = canonicalEntry(e, nil)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cached = nil
@@ -146,6 +147,7 @@ func (s *Store) listLocked() ([]Entry, error) {
 	defer f.Close()
 
 	byRoot := make(map[string]Entry)
+	memo := make(map[string]string)
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -161,6 +163,7 @@ func (s *Store) listLocked() ([]Entry, error) {
 		if e.Root == "" {
 			continue
 		}
+		e = canonicalEntry(e, memo)
 		// Last record wins; keep the max LastUsed so re-adds never move a
 		// workspace backwards in time.
 		if prev, ok := byRoot[e.Root]; ok && prev.LastUsed > e.LastUsed {
@@ -222,6 +225,58 @@ func (s *Store) Compact() error {
 		return err
 	}
 	return os.Rename(tmpName, s.path)
+}
+
+// CanonicalPath returns the absolute, cleaned, symlink-resolved form of
+// p, so one directory reached through different spellings (for example
+// a symlinked parent) always yields the same key. When p does not exist,
+// its deepest existing ancestor is resolved and the remainder re-joined.
+func CanonicalPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	var rest []string
+	dir := abs
+	for {
+		parent := filepath.Dir(dir)
+		rest = append(rest, filepath.Base(dir))
+		if parent == dir {
+			return abs
+		}
+		dir = parent
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			slices.Reverse(rest)
+			return filepath.Join(append([]string{resolved}, rest...)...)
+		}
+	}
+}
+
+func canonicalEntry(e Entry, memo map[string]string) Entry {
+	canon := func(p string) string {
+		if p == "" {
+			return ""
+		}
+		if memo != nil {
+			if c, ok := memo[p]; ok {
+				return c
+			}
+		}
+		c := CanonicalPath(p)
+		if memo != nil {
+			memo[p] = c
+		}
+		return c
+	}
+	e.Root = canon(e.Root)
+	e.DataDir = canon(e.DataDir)
+	return e
 }
 
 func sortByLastUsedDesc(entries []Entry) {

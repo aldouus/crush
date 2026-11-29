@@ -1197,10 +1197,7 @@ func resolveWorkspaceKey(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
-	}
-	return config.ProjectRoot(abs), nil
+	return registry.CanonicalPath(config.ProjectRoot(registry.CanonicalPath(abs))), nil
 }
 
 // ResolveWorkspaceByPath resolves path to a canonical workspace key

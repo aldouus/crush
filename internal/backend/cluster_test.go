@@ -60,10 +60,13 @@ func TestClusterBridgeRoutesSwarmAndAttention(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "mini", res.NodeID)
 
-	// Two remote matches are ambiguous.
-	fb.lookup = append(fb.lookup, SwarmLookupResult{NodeID: "mini2", SessionID: sid})
-	_, err = b.LookupSwarmAddress(ctx, sid)
-	require.ErrorIs(t, err, ErrSwarmAddressAmbiguous)
+	// The same UUID reported twice is one session, never ambiguous; the
+	// entry naming a live workspace wins.
+	fb.lookup = append([]SwarmLookupResult{{NodeID: "mini2", SessionID: sid}}, fb.lookup...)
+	res, err = b.LookupSwarmAddress(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, "mini", res.NodeID)
+	fb.lookup = fb.lookup[1:]
 
 	// Local-only lookups never consult the cluster.
 	_, err = b.LookupLocalSwarmAddress(ctx, sid)
@@ -131,7 +134,7 @@ func TestImportTransferDBOnlyRegistersWorkspace(t *testing.T) {
 	entries, err := b.registry.List()
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
-	require.Equal(t, dest, entries[0].Root)
+	require.Equal(t, registry.CanonicalPath(dest), entries[0].Root)
 
 	// A second move onto this node while it owns the session is refused.
 	_, err = b.TransferPreflight(ctx, proto.TransferPreflightRequest{Root: dest, SessionID: "s1", SchemaVersion: db.LatestSchemaVersion()})

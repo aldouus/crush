@@ -219,6 +219,7 @@ func (b *Backend) ListSessionStatuses(ctx context.Context, f SessionListFilter) 
 	}
 	want := strings.TrimSpace(strings.ToLower(f.StopReason))
 	var out []SessionListEntry
+	seen := make(map[string]struct{})
 	for _, ov := range ovs {
 		for _, s := range ov.Sessions {
 			if want != "" && s.StopReason != want {
@@ -227,6 +228,11 @@ func (b *Backend) ListSessionStatuses(ctx context.Context, f SessionListFilter) 
 			if f.BusyOnly && !s.IsBusy {
 				continue
 			}
+			key := cmp.Or(s.OwnerNode, ov.NodeID) + "\x00" + s.ID
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
 			e := SessionListEntry{
 				SessionID:     s.ID,
 				Title:         s.Title,
