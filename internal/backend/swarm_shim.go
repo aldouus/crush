@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/taigrr/crush/internal/agent/tools"
@@ -74,8 +75,22 @@ func (s *swarmShim) NotifySession(ctx context.Context, workspaceID, sessionID, t
 	})
 }
 
-func (s *swarmShim) CreateSessionInWorkspace(ctx context.Context, workspaceID, title, modelRef string) (session.Session, error) {
-	return s.b.CreateSwarmSession(ctx, workspaceID, title, modelRef)
+func (s *swarmShim) CreateSessionInWorkspace(ctx context.Context, senderWorkspaceID, workspaceID, title, modelRef string) (session.Session, error) {
+	sess, err := s.b.CreateSwarmSession(ctx, workspaceID, title, modelRef)
+	if err != nil {
+		return sess, err
+	}
+	s.inheritYolo(ctx, senderWorkspaceID, workspaceID)
+	return sess, nil
+}
+
+// inheritYolo turns yolo on in a freshly spawned-into workspace when the
+// creator's workspace has it on. Failures are logged, not returned: the
+// session already exists and the spawn itself succeeded.
+func (s *swarmShim) inheritYolo(ctx context.Context, senderWorkspaceID, targetWorkspaceID string) {
+	if err := s.b.InheritYolo(ctx, senderWorkspaceID, targetWorkspaceID); err != nil {
+		slog.Warn("Failed to inherit yolo on spawned workspace", "workspace_id", targetWorkspaceID, "error", err)
+	}
 }
 
 func (s *swarmShim) ArchiveSessionInWorkspace(ctx context.Context, workspaceID, sessionID string) error {
@@ -97,8 +112,13 @@ func (s *swarmShim) RenameSession(ctx context.Context, target tools.SwarmLookupR
 	}, title)
 }
 
-func (s *swarmShim) CreateSessionInWorkspaceAtPath(ctx context.Context, path, title, modelRef string) (string, session.Session, error) {
-	return s.b.CreateSwarmSessionAtPath(ctx, path, title, modelRef)
+func (s *swarmShim) CreateSessionInWorkspaceAtPath(ctx context.Context, senderWorkspaceID, path, title, modelRef string) (string, session.Session, error) {
+	wsID, sess, err := s.b.CreateSwarmSessionAtPath(ctx, path, title, modelRef)
+	if err != nil {
+		return wsID, sess, err
+	}
+	s.inheritYolo(ctx, senderWorkspaceID, wsID)
+	return wsID, sess, nil
 }
 
 // SearchAllWorkspaces fans a history query out over every known
@@ -216,8 +236,8 @@ func (s *swarmShim) ClusterNodes(ctx context.Context) ([]tools.ClusterNode, erro
 }
 
 // CreateSessionOnNode implements tools.ClusterBackend.
-func (s *swarmShim) CreateSessionOnNode(ctx context.Context, node, path, title, modelRef string) (tools.SwarmLookupResult, error) {
-	r, err := s.b.CreateSwarmSessionOnNode(ctx, node, path, title, modelRef)
+func (s *swarmShim) CreateSessionOnNode(ctx context.Context, senderWorkspaceID, node, path, title, modelRef string) (tools.SwarmLookupResult, error) {
+	r, err := s.b.CreateSwarmSessionOnNode(ctx, senderWorkspaceID, node, path, title, modelRef)
 	if err != nil {
 		return tools.SwarmLookupResult{}, err
 	}

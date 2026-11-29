@@ -20,7 +20,7 @@ type recordingSwarmBackend struct {
 	rejectRef   bool
 }
 
-func (r *recordingSwarmBackend) CreateSessionInWorkspace(_ context.Context, _, _, modelRef string) (session.Session, error) {
+func (r *recordingSwarmBackend) CreateSessionInWorkspace(_ context.Context, _, _, _, modelRef string) (session.Session, error) {
 	r.gotModelRef = modelRef
 	if r.rejectRef && modelRef != "" {
 		return session.Session{}, errors.New(`invalid session model: unknown model "` + modelRef + `"`)

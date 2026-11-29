@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -23,6 +24,10 @@ type SwarmCreateRequest struct {
 	Path     string `json:"path"`
 	Title    string `json:"title,omitempty"`
 	ModelRef string `json:"model_ref,omitempty"`
+	// Yolo asks the target node to turn yolo (permission skip-requests)
+	// on for the target workspace. It is set when the creator's
+	// workspace has yolo on; it never turns yolo off.
+	Yolo bool `json:"yolo,omitempty"`
 }
 
 // ErrClusterNodeNotFound is returned when a node reference matches no
@@ -96,14 +101,17 @@ func matchClusterNode(nodes []cluster.NodeDashboard, ref string) (cluster.NodeDa
 
 // CreateSwarmSessionOnNode creates a session in the workspace rooted at
 // path on the given cluster node (name, ID, or ID prefix). The path is
-// resolved on that node, not here. This node is handled locally.
-func (b *Backend) CreateSwarmSessionOnNode(ctx context.Context, nodeRef, path, title, modelRef string) (SwarmLookupResult, error) {
+// resolved on that node, not here. This node is handled locally. When
+// the sender's workspace has yolo on (see [Backend.SpawnYolo]), the
+// target workspace gets yolo turned on too.
+func (b *Backend) CreateSwarmSessionOnNode(ctx context.Context, senderWorkspaceID, nodeRef, path, title, modelRef string) (SwarmLookupResult, error) {
 	node, err := b.ResolveClusterNode(ctx, nodeRef)
 	if err != nil {
 		return SwarmLookupResult{}, err
 	}
+	yolo := b.SpawnYolo(ctx, senderWorkspaceID)
 	if node.Self {
-		return b.HandleRemoteSwarmCreate(ctx, SwarmCreateRequest{Path: path, Title: title, ModelRef: modelRef})
+		return b.HandleRemoteSwarmCreate(ctx, SwarmCreateRequest{Path: path, Title: title, ModelRef: modelRef, Yolo: yolo})
 	}
 	if !node.Online {
 		return SwarmLookupResult{}, fmt.Errorf("cluster node %s is offline", node.Member.Name)
@@ -116,6 +124,7 @@ func (b *Backend) CreateSwarmSessionOnNode(ctx context.Context, nodeRef, path, t
 		Path:     path,
 		Title:    title,
 		ModelRef: modelRef,
+		Yolo:     yolo,
 	})
 	if err != nil {
 		return SwarmLookupResult{}, err
@@ -135,6 +144,11 @@ func (b *Backend) HandleRemoteSwarmCreate(ctx context.Context, req SwarmCreateRe
 	wsID, sess, err := b.CreateSwarmSessionAtPath(ctx, req.Path, req.Title, req.ModelRef)
 	if err != nil {
 		return SwarmLookupResult{}, err
+	}
+	if req.Yolo {
+		if err := b.SetPermissionsSkip(wsID, true); err != nil {
+			slog.Warn("Failed to inherit yolo on spawned workspace", "workspace_id", wsID, "error", err)
+		}
 	}
 	res := SwarmLookupResult{
 		WorkspaceID: wsID,
