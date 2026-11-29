@@ -256,7 +256,7 @@ func (b *Backend) peekDetachedForAddress(ctx context.Context, addr swarm.Address
 	seenDataDirs := make(map[string]struct{})
 	for _, ws := range b.workspaces.Seq2() {
 		if ws.Cfg != nil {
-			seenDataDirs[registry.CanonicalPath(ws.Cfg.Config().Options.DataDirectory)] = struct{}{}
+			seenDataDirs[pathKey(ws.Cfg.Config().Options.DataDirectory)] = struct{}{}
 		}
 	}
 	var out []SwarmLookupResult
@@ -270,7 +270,7 @@ func (b *Backend) peekDetachedForAddress(ctx context.Context, addr swarm.Address
 		if attached {
 			continue
 		}
-		dd := registry.CanonicalPath(entry.DataDir)
+		dd := pathKey(entry.DataDir)
 		if _, dup := seenDataDirs[dd]; dup {
 			continue
 		}

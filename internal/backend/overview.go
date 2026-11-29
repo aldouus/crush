@@ -98,7 +98,7 @@ func (b *Backend) listAllOverviews(ctx context.Context) ([]proto.WorkspaceOvervi
 		}
 		if ws.Cfg != nil {
 			ov.DataDir = ws.Cfg.Config().Options.DataDirectory
-			seenDataDirs[registry.CanonicalPath(ov.DataDir)] = struct{}{}
+			seenDataDirs[pathKey(ov.DataDir)] = struct{}{}
 		}
 		ov.Sessions = b.attachedSessionOverviews(ctx, ws)
 		sortSessionOverviews(ov.Sessions)
@@ -128,7 +128,7 @@ func (b *Backend) listAllOverviews(ctx context.Context) ([]proto.WorkspaceOvervi
 			if hideTemp && isTempWorkspace(e.Root, e.DataDir) {
 				continue
 			}
-			dd := registry.CanonicalPath(e.DataDir)
+			dd := pathKey(e.DataDir)
 			if _, ok := seenDataDirs[dd]; ok {
 				continue
 			}

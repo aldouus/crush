@@ -89,14 +89,14 @@ func (b *Backend) knownWorkspaces(hideTemp bool) ([]knownWorkspace, error) {
 		k := knownWorkspace{Root: ws.resolvedPath, LastUsed: lastUsed[ws.resolvedPath], ws: ws}
 		if ws.Cfg != nil {
 			k.DataDir = ws.Cfg.Config().Options.DataDirectory
-			seenData[registry.CanonicalPath(k.DataDir)] = true
+			seenData[pathKey(k.DataDir)] = true
 		}
 		seen[k.Root] = true
 		out = append(out, k)
 	}
 	slices.SortFunc(out, func(a, b knownWorkspace) int { return strings.Compare(a.Root, b.Root) })
 	for _, e := range entries {
-		dd := registry.CanonicalPath(e.DataDir)
+		dd := pathKey(e.DataDir)
 		if seen[e.Root] || seenData[dd] {
 			continue
 		}
@@ -138,7 +138,7 @@ func (b *Backend) knownRoot(root string) (knownWorkspace, error) {
 				continue
 			}
 			for _, k := range known {
-				if k.ws != nil && registry.CanonicalPath(k.DataDir) == e.DataDir {
+				if k.ws != nil && pathKey(k.DataDir) == pathKey(e.DataDir) {
 					return k, nil
 				}
 			}
