@@ -699,6 +699,13 @@ A running turn is paused first and resumed on the destination unless
 			if res.Resumed {
 				fmt.Fprintln(cmd.OutOrStdout(), "The paused turn was resumed there.")
 			}
+			for _, in := range res.Installs {
+				if in.Status == "skipped" {
+					fmt.Fprintf(cmd.OutOrStdout(), "Skipped dependency install in %s: %s.\n", in.Dir, in.Error)
+					continue
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Running `%s install` in %s in the background (node_modules was not copied).\n", in.Tool, in.Dir)
+			}
 			return nil
 		})
 	},

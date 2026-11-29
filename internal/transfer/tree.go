@@ -408,8 +408,9 @@ type DestState struct {
 }
 
 // InspectDest examines path. Entries under any of ignore (relative
-// paths, e.g. the Crush data dir holding replica databases) do not count
-// against emptiness.
+// paths, e.g. the Crush data dir holding replica databases) and under
+// any [DefaultExcludes] directory (never shipped, so never in conflict)
+// do not count against emptiness.
 func InspectDest(ctx context.Context, p string, ignore ...string) (DestState, error) {
 	fi, err := os.Stat(p)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -427,7 +428,12 @@ func InspectDest(ctx context.Context, p string, ignore ...string) (DestState, er
 		if err != nil {
 			return err
 		}
-		if rel, rerr := filepath.Rel(p, path); rerr == nil && slices.Contains(ignore, filepath.ToSlash(rel)) {
+		rel, rerr := filepath.Rel(p, path)
+		skip := rerr == nil && slices.Contains(ignore, filepath.ToSlash(rel))
+		if path != p && d.IsDir() && slices.Contains(DefaultExcludes, d.Name()) {
+			skip = true
+		}
+		if skip {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

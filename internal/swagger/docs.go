@@ -9456,6 +9456,13 @@ const docTemplate = `{
                 "backup_path": {
                     "type": "string"
                 },
+                "installs": {
+                    "description": "Installs are dependency installs started (or skipped) on the\ndestination for package dirs whose node_modules was not copied.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/transfer.Install"
+                    }
+                },
                 "plan": {
                     "$ref": "#/definitions/transfer.Plan"
                 },
@@ -10785,6 +10792,27 @@ const docTemplate = `{
                 "ConflictBackup",
                 "ConflictKeep"
             ]
+        },
+        "transfer.Install": {
+            "type": "object",
+            "properties": {
+                "dir": {
+                    "description": "Dir is the package directory relative to the project root (\".\"\nfor the root itself).",
+                    "type": "string"
+                },
+                "error": {
+                    "description": "Error explains a skipped or failed install.",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is \"started\", \"skipped\" (tool not on PATH), \"ok\" or \"failed\".",
+                    "type": "string"
+                },
+                "tool": {
+                    "description": "Tool is \"bun\" or \"npm\".",
+                    "type": "string"
+                }
+            }
         },
         "transfer.Plan": {
             "type": "string",
