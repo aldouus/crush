@@ -20,6 +20,7 @@ import (
 	"github.com/taigrr/crush/internal/oauth/copilot"
 	grokp "github.com/taigrr/crush/internal/oauth/grok"
 	"github.com/taigrr/crush/internal/oauth/hyper"
+	openaip "github.com/taigrr/crush/internal/oauth/openai"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -384,6 +385,8 @@ func (s *ConfigStore) SetProviderAPIKey(scope Scope, providerID string, apiKey a
 				providerConfig.SetupGitHubCopilot()
 			case string(catwalk.InferenceProviderGrok):
 				providerConfig.SetupGrok()
+			case string(catwalk.InferenceProviderOpenAI):
+				providerConfig.FlatRate = true
 			}
 		}
 	}
@@ -464,6 +467,8 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 		refreshedToken, refreshErr = copilot.RefreshToken(ctx, providerConfig.OAuthToken.RefreshToken)
 	case string(catwalk.InferenceProviderGrok):
 		refreshedToken, refreshErr = grokp.RefreshToken(ctx, providerConfig.OAuthToken)
+	case string(catwalk.InferenceProviderOpenAI):
+		refreshedToken, refreshErr = openaip.RefreshToken(ctx, providerConfig.OAuthToken)
 	case hyperp.Name:
 		refreshedToken, refreshErr = hyper.ExchangeToken(ctx, providerConfig.OAuthToken.RefreshToken)
 	default:
@@ -496,6 +501,8 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 		providerConfig.SetupGitHubCopilot()
 	case string(catwalk.InferenceProviderGrok):
 		providerConfig.SetupGrok()
+	case string(catwalk.InferenceProviderOpenAI):
+		providerConfig.FlatRate = true
 	}
 
 	s.Config().Providers.Set(providerID, providerConfig)
@@ -519,6 +526,9 @@ func (s *ConfigStore) applyToken(providerConfig ProviderConfig, token *oauth.Tok
 	}
 	if providerID == string(catwalk.InferenceProviderGrok) {
 		providerConfig.SetupGrok()
+	}
+	if providerID == string(catwalk.InferenceProviderOpenAI) {
+		providerConfig.FlatRate = true
 	}
 	s.Config().Providers.Set(providerID, providerConfig)
 	return nil

@@ -1576,15 +1576,15 @@ func (c *coordinator) buildAnthropicProvider(baseURL, apiKey string, headers map
 	return anthropic.New(opts...)
 }
 
-func (c *coordinator) buildOpenaiProvider(baseURL, apiKey string, headers map[string]string, providerID string) (fantasy.Provider, error) {
-	return openai.New(openaiProviderOptions(baseURL, apiKey, headers, providerID, c.cfg.Config().Options.Debug)...)
+func (c *coordinator) buildOpenaiProvider(baseURL, apiKey string, headers map[string]string, providerID string, forceResponses bool) (fantasy.Provider, error) {
+	return openai.New(openaiProviderOptions(baseURL, apiKey, headers, providerID, c.cfg.Config().Options.Debug, forceResponses)...)
 }
 
 // openaiProviderOptions assembles the fantasy OpenAI provider options Crush
 // uses for a "openai"-type provider. It is a free function (not a method) so
 // tests can build the exact same provider the coordinator does. For Bedrock
 // Mantle it installs the HTTP-200 error-envelope transport.
-func openaiProviderOptions(baseURL, apiKey string, headers map[string]string, providerID string, debug bool) []openai.Option {
+func openaiProviderOptions(baseURL, apiKey string, headers map[string]string, providerID string, debug, forceResponses bool) []openai.Option {
 	isMantle := providerID == string(catwalk.InferenceProviderBedrockMantle)
 	opts := []openai.Option{
 		openai.WithAPIKey(apiKey),
@@ -1593,8 +1593,10 @@ func openaiProviderOptions(baseURL, apiKey string, headers map[string]string, pr
 			// Bedrock Mantle's OpenAI surface is Responses-only (its
 			// gateway does not proxy /chat/completions), and its model ids
 			// (e.g. us.openai.gpt-5.6-sol) are not recognized by
-			// IsResponsesModel, so force the Responses API for it.
-			if isMantle {
+			// IsResponsesModel, so force the Responses API for it. A
+			// ChatGPT-plan token has the same constraint: the plan flow
+			// only authorizes the Responses API.
+			if isMantle || forceResponses {
 				return true
 			}
 			return openai.IsResponsesModel(modelID) ||
@@ -1826,7 +1828,11 @@ func (c *coordinator) buildProvider(providerCfg config.ProviderConfig, model con
 
 	switch providerCfg.Type {
 	case openai.Name:
-		return c.buildOpenaiProvider(baseURL, apiKey, headers, providerCfg.ID)
+		// A ChatGPT-plan token is only valid against the Responses API,
+		// for every model the plan grants, including ones the SDK does
+		// not recognize as Responses models.
+		chatgptPlan := providerCfg.ID == string(catwalk.InferenceProviderOpenAI) && providerCfg.OAuthToken != nil
+		return c.buildOpenaiProvider(baseURL, apiKey, headers, providerCfg.ID, chatgptPlan)
 	case anthropic.Name:
 		return c.buildAnthropicProvider(baseURL, apiKey, headers, providerCfg.ID)
 	case openrouter.Name:

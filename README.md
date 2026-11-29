@@ -164,8 +164,8 @@ deeper technical breakdown see [FEATURES.md](./FEATURES.md).
 
 ### Providers
 
-- `crush login grok` for Grok subscription auth (alongside Hyper and
-  Copilot).
+- `crush login grok` for Grok subscription auth and `crush login openai`
+  for a ChatGPT plan (alongside Hyper and Copilot).
 - Amazon Bedrock Europe, Bedrock Mantle (GPT-5.5), and improved AWS
   credential detection.
 - Shell expansion in provider `base_url` and `api_key`, so

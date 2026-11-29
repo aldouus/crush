@@ -53,7 +53,7 @@ func TestMantleLiveGeneration(t *testing.T) {
 
 	// Build the provider with the same options Crush uses for the mantle
 	// provider (catalog type "openai"), including the mantle error transport.
-	provider, err := openai.New(openaiProviderOptions(base, token, nil, "bedrock-mantle", false)...)
+	provider, err := openai.New(openaiProviderOptions(base, token, nil, "bedrock-mantle", false, false)...)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
