@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -711,9 +712,17 @@ func matchAddressInApp(ctx context.Context, sessions session.Service, workspaceI
 			return nil, err
 		}
 	}
-	list, err := sessions.FindByColorAnimal(ctx, addr.Color, addr.Animal)
-	if err != nil {
-		return nil, err
+	var list []session.Session
+	for _, animal := range swarm.AnimalVariants(addr.Animal) {
+		found, err := sessions.FindByColorAnimal(ctx, addr.Color, animal)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range found {
+			if !slices.ContainsFunc(list, func(l session.Session) bool { return l.ID == s.ID }) {
+				list = append(list, s)
+			}
+		}
 	}
 	var out []SwarmLookupResult
 	for _, s := range list {
