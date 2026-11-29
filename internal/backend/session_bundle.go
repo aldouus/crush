@@ -42,7 +42,7 @@ func (b *Backend) SessionBundle(ctx context.Context, workspaceID, root, sessionI
 		ws = w
 	} else {
 		for _, w := range b.workspaces.Seq2() {
-			if w.resolvedPath == root && w.App != nil {
+			if sameRoot(w.resolvedPath, root) && w.App != nil {
 				ws = w
 				break
 			}

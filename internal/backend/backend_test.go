@@ -20,6 +20,7 @@ import (
 	"github.com/taigrr/crush/internal/app"
 	"github.com/taigrr/crush/internal/csync"
 	"github.com/taigrr/crush/internal/proto"
+	"github.com/taigrr/crush/internal/registry"
 	"github.com/taigrr/crush/internal/worktree"
 )
 
@@ -84,9 +85,7 @@ func TestResolveWorkspaceKey_NonExistentFallback(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does", "not", "exist")
 	got, err := resolveWorkspaceKey(missing)
 	require.NoError(t, err)
-	abs, err := filepath.Abs(missing)
-	require.NoError(t, err)
-	require.Equal(t, abs, got)
+	require.Equal(t, registry.CanonicalPath(missing), got)
 }
 
 func TestValidateClientID(t *testing.T) {

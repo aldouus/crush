@@ -143,7 +143,7 @@ func (b *Backend) withReplicationSource(ctx context.Context, root string, fn fun
 	}
 	root = filepath.Clean(root)
 	sources := b.replicaSources()
-	i := slices.IndexFunc(sources, func(s replicaSource) bool { return s.root == root })
+	i := slices.IndexFunc(sources, func(s replicaSource) bool { return sameRoot(s.root, root) })
 	if i < 0 {
 		return "", "", ErrWorkspaceNotFound
 	}

@@ -37,7 +37,7 @@ func (b *Backend) PeekSessionMessages(ctx context.Context, root, sessionID strin
 	}
 
 	for _, ws := range b.workspaces.Seq2() {
-		if ws.resolvedPath != root || ws.App == nil {
+		if !sameRoot(ws.resolvedPath, root) || ws.App == nil {
 			continue
 		}
 		// Drain debounced updates so a preview of a still-streaming
@@ -92,7 +92,7 @@ func (b *Backend) PeekSessionInfo(ctx context.Context, root, sessionID string) (
 	}
 
 	for _, ws := range b.workspaces.Seq2() {
-		if ws.resolvedPath != root || ws.App == nil {
+		if !sameRoot(ws.resolvedPath, root) || ws.App == nil {
 			continue
 		}
 		sess, err := ws.Sessions.Get(ctx, sessionID)

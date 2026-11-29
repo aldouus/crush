@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"log/slog"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -99,7 +98,7 @@ func (b *Backend) listAllOverviews(ctx context.Context) ([]proto.WorkspaceOvervi
 		}
 		if ws.Cfg != nil {
 			ov.DataDir = ws.Cfg.Config().Options.DataDirectory
-			seenDataDirs[filepath.Clean(ov.DataDir)] = struct{}{}
+			seenDataDirs[registry.CanonicalPath(ov.DataDir)] = struct{}{}
 		}
 		ov.Sessions = b.attachedSessionOverviews(ctx, ws)
 		sortSessionOverviews(ov.Sessions)
@@ -129,7 +128,7 @@ func (b *Backend) listAllOverviews(ctx context.Context) ([]proto.WorkspaceOvervi
 			if hideTemp && isTempWorkspace(e.Root, e.DataDir) {
 				continue
 			}
-			dd := filepath.Clean(e.DataDir)
+			dd := registry.CanonicalPath(e.DataDir)
 			if _, ok := seenDataDirs[dd]; ok {
 				continue
 			}

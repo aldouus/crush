@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/taigrr/crush/internal/registry"
 )
 
 func createDotCrushDir(dir string) error {
@@ -19,4 +21,10 @@ func createDotCrushDir(dir string) error {
 	}
 
 	return nil
+}
+
+// sameRoot reports whether two workspace roots name the same directory,
+// comparing their canonical (symlink-resolved) forms when they differ.
+func sameRoot(a, b string) bool {
+	return a == b || registry.CanonicalPath(a) == registry.CanonicalPath(b)
 }

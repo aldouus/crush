@@ -82,6 +82,7 @@ func TestSessionListAllReadsWorkspaceRegistry(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	project := filepath.Join(t.TempDir(), "served")
+	project = registry.CanonicalPath(project)
 	dataDir := filepath.Join(project, ".crush")
 	conn, err := db.Connect(t.Context(), dataDir)
 	require.NoError(t, err)

@@ -62,7 +62,7 @@ func (b *Backend) ListWorkspaceSessionsPage(ctx context.Context, root, cursor st
 // with its overview header fields filled in.
 func (b *Backend) workspaceSessions(ctx context.Context, root string) (proto.WorkspaceOverview, []proto.SessionOverview, error) {
 	for _, ws := range b.workspaces.Seq2() {
-		if ws.resolvedPath != root {
+		if !sameRoot(ws.resolvedPath, root) {
 			continue
 		}
 		ov := proto.WorkspaceOverview{Root: root, WorkspaceID: ws.ID, Attached: true}
@@ -81,7 +81,7 @@ func (b *Backend) workspaceSessions(ctx context.Context, root string) (proto.Wor
 		return proto.WorkspaceOverview{}, nil, err
 	}
 	for _, e := range entries {
-		if e.Root != root {
+		if !sameRoot(e.Root, root) {
 			continue
 		}
 		ov := proto.WorkspaceOverview{Root: e.Root, DataDir: e.DataDir}

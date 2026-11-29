@@ -16,6 +16,7 @@ import (
 	"github.com/taigrr/crush/internal/permission"
 	"github.com/taigrr/crush/internal/proto"
 	"github.com/taigrr/crush/internal/pubsub"
+	"github.com/taigrr/crush/internal/registry"
 	"github.com/taigrr/crush/internal/session"
 	"github.com/taigrr/crush/internal/sound"
 	"github.com/taigrr/crush/internal/swarm"
@@ -99,18 +100,17 @@ func (b *Backend) lookupSwarmAddress(ctx context.Context, addrStr string, cluste
 	// that returns the same row twice (unlikely, but a safety net)
 	// doesn't inflate the match count into a spurious Ambiguous.
 	var live, archived []SwarmLookupResult
-	seen := make(map[string]struct{})
+	var all []SwarmLookupResult
 	addMatch := func(m SwarmLookupResult) {
-		key := m.NodeID + "\x00" + m.WorkspaceID + "\x00" + m.WorkspaceRoot + "\x00" + m.SessionID
-		if _, dup := seen[key]; dup {
-			return
+		all = dedupeSwarmMatches(append(all, m))
+		live, archived = live[:0], archived[:0]
+		for _, m := range all {
+			if m.Archived {
+				archived = append(archived, m)
+			} else {
+				live = append(live, m)
+			}
 		}
-		seen[key] = struct{}{}
-		if m.Archived {
-			archived = append(archived, m)
-			return
-		}
-		live = append(live, m)
 	}
 	var firstErr error
 	for _, ws := range b.workspaces.Seq2() {
@@ -173,6 +173,37 @@ func (b *Backend) lookupSwarmAddress(ctx context.Context, addrStr string, cluste
 	return SwarmLookupResult{}, ErrSwarmAddressNotFound
 }
 
+// dedupeSwarmMatches collapses matches that name the same session UUID,
+// which happens when one database is reached through two workspace
+// roots (a symlinked spelling, a live attach plus a detached peek, or a
+// remote reply echoing a local hit). The attached match is preferred,
+// then a local one, then the first seen. Order is otherwise preserved.
+func dedupeSwarmMatches(matches []SwarmLookupResult) []SwarmLookupResult {
+	rank := func(m SwarmLookupResult) int {
+		switch {
+		case m.WorkspaceID != "":
+			return 2
+		case m.NodeID == "":
+			return 1
+		}
+		return 0
+	}
+	out := make([]SwarmLookupResult, 0, len(matches))
+	idx := make(map[string]int, len(matches))
+	for _, m := range matches {
+		if i, ok := idx[m.SessionID]; ok && m.SessionID != "" {
+			if rank(m) > rank(out[i]) {
+				m.Archived = m.Archived && out[i].Archived
+				out[i] = m
+			}
+			continue
+		}
+		idx[m.SessionID] = len(out)
+		out = append(out, m)
+	}
+	return out
+}
+
 // finishSwarmLookup picks the single match (or reports ambiguity) and,
 // when reattach is set, boots the detached workspace that holds it.
 func (b *Backend) finishSwarmLookup(ctx context.Context, addr swarm.Address, matches []SwarmLookupResult, reattach bool) (SwarmLookupResult, error) {
@@ -222,17 +253,28 @@ func (b *Backend) peekDetachedForAddress(ctx context.Context, addr swarm.Address
 	if err != nil {
 		return nil
 	}
+	seenDataDirs := make(map[string]struct{})
+	for _, ws := range b.workspaces.Seq2() {
+		if ws.Cfg != nil {
+			seenDataDirs[registry.CanonicalPath(ws.Cfg.Config().Options.DataDirectory)] = struct{}{}
+		}
+	}
 	var out []SwarmLookupResult
 	for _, entry := range entries {
 		if entry.Root == "" || entry.DataDir == "" {
 			continue
 		}
 		b.mu.Lock()
-		_, attached := b.pathIndex[entry.Root]
+		_, attached := b.pathIndex[registry.CanonicalPath(entry.Root)]
 		b.mu.Unlock()
 		if attached {
 			continue
 		}
+		dd := registry.CanonicalPath(entry.DataDir)
+		if _, dup := seenDataDirs[dd]; dup {
+			continue
+		}
+		seenDataDirs[dd] = struct{}{}
 		peeked, err := peekDataDirForAddress(ctx, entry.DataDir, addr, b.ownedHere)
 		if err != nil {
 			slog.Warn("Failed to probe detached workspace for swarm address", "root", entry.Root, "error", err)
