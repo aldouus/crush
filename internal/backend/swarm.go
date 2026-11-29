@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 
 	"github.com/google/uuid"
@@ -52,6 +51,9 @@ type SwarmLookupResult struct {
 	// Sub is true when the session is a title/summary/task-tool
 	// sub-session; callers should refuse to send.
 	Sub bool
+	// Warning is a non-fatal note about the target path (e.g. a git
+	// repo whose HEAD does not resolve), surfaced to the caller.
+	Warning string
 }
 
 // LookupSwarmAddress finds every session across every running
@@ -584,8 +586,11 @@ func (b *Backend) CreateSwarmSessionAtPath(ctx context.Context, path, title, mod
 	// be created as an empty directory, resolve to its own distinct
 	// workspace, and orphan the session when that workspace is torn
 	// down.
-	if info, err := os.Stat(home.Expand(path)); err != nil || !info.IsDir() {
-		return "", session.Session{}, fmt.Errorf("%w: %q", ErrSwarmPathNotDir, path)
+	if err := checkSpawnPath(home.Expand(path), b.knownWorkspaceRoots()); err != nil {
+		return "", session.Session{}, err
+	}
+	if w := gitHeadWarning(home.Expand(path)); w != "" {
+		slog.Warn("Spawning session in repo with unresolved HEAD", "path", path, "warning", w)
 	}
 
 	// Fast path: a workspace is already running for this path.

@@ -32,6 +32,7 @@ func (s *swarmShim) LookupAddress(ctx context.Context, addr string) (tools.Swarm
 		WorkspaceRoot: r.WorkspaceRoot,
 		Sub:           r.Sub,
 		NodeID:        r.NodeID,
+		Warning:       r.Warning,
 	}, nil
 }
 
@@ -192,5 +193,6 @@ func (s *swarmShim) CreateSessionOnNode(ctx context.Context, node, path, title, 
 		Animal:        r.Animal,
 		WorkspaceRoot: r.WorkspaceRoot,
 		NodeID:        r.NodeID,
+		Warning:       r.Warning,
 	}, nil
 }

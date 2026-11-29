@@ -77,6 +77,8 @@ type SwarmLookupResult struct {
 	Sub           bool
 	// NodeID is the cluster node owning the session; empty means local.
 	NodeID string
+	// Warning is a non-fatal note about the target path.
+	Warning string
 }
 
 // SwarmParams is the JSON schema exposed to the model.
