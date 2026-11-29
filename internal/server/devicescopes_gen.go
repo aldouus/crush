@@ -6,6 +6,7 @@ package server
 // needs ("never": unreachable by devices). Undocumented routes are
 // absent and therefore denied.
 var deviceRoutes = map[string]string{
+	"DELETE /v1/schedules/{jid}":                                        "never",
 	"DELETE /v1/workspaces/{id}":                                        "never",
 	"DELETE /v1/workspaces/{id}/sessions/{sid}":                         "never",
 	"DELETE /v1/workspaces/{id}/worktrees/{wtid}":                       "never",
@@ -26,6 +27,7 @@ var deviceRoutes = map[string]string{
 	"GET /v1/replication/digest":                                        "never",
 	"GET /v1/replication/projects":                                      "never",
 	"GET /v1/replication/repair":                                        "never",
+	"GET /v1/schedules":                                                 "never",
 	"GET /v1/session-import/candidates":                                 "never",
 	"GET /v1/session-import/sources":                                    "never",
 	"GET /v1/session-overviews":                                         "sessions:read",
@@ -108,6 +110,7 @@ var deviceRoutes = map[string]string{
 	"POST /v1/migrate/plan":                                             "never",
 	"POST /v1/peek-messages":                                            "never",
 	"POST /v1/peek-session-info":                                        "never",
+	"POST /v1/schedules/{jid}/pause":                                    "never",
 	"POST /v1/session-bundle":                                           "never",
 	"POST /v1/sessions":                                                 "sessions:prompt",
 	"POST /v1/sessions/batch":                                           "never",

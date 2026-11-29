@@ -59,6 +59,10 @@ func (m *UI) openDialog(id string) tea.Cmd {
 		if cmd := m.openMilestonesDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	case dialog.SchedulesID:
+		if cmd := m.openSchedulesDialog(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	case dialog.QuitID:
 		if cmd := m.openQuitDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
@@ -280,6 +284,18 @@ func (m *UI) openMilestonesDialog() tea.Cmd {
 	com := m.com
 	return buildDialog(dialog.MilestonesID, func() (dialog.Dialog, error) {
 		return dialog.NewMilestones(com, sessionID)
+	})
+}
+
+// openSchedulesDialog opens the scheduled wake-ups dialog.
+func (m *UI) openSchedulesDialog() tea.Cmd {
+	if m.dialog.ContainsDialog(dialog.SchedulesID) {
+		m.dialog.BringToFront(dialog.SchedulesID)
+		return nil
+	}
+	com := m.com
+	return buildDialog(dialog.SchedulesID, func() (dialog.Dialog, error) {
+		return dialog.NewSchedules(com)
 	})
 }
 

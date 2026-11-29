@@ -7,6 +7,7 @@ import (
 	"github.com/taigrr/crush/internal/message"
 	"github.com/taigrr/crush/internal/permission"
 	"github.com/taigrr/crush/internal/proto"
+	"github.com/taigrr/crush/internal/schedule"
 	"github.com/taigrr/crush/internal/session"
 )
 
@@ -195,4 +196,20 @@ func (s *swarmShim) CreateSessionOnNode(ctx context.Context, node, path, title, 
 		NodeID:        r.NodeID,
 		Warning:       r.Warning,
 	}, nil
+}
+
+func (s *swarmShim) CreateLoopSchedule(ctx context.Context, workspaceID string, spec schedule.LoopSpec) (schedule.Job, error) {
+	return s.b.CreateLoopSchedule(ctx, workspaceID, spec)
+}
+
+func (s *swarmShim) CreateCronSchedule(ctx context.Context, workspaceID string, spec schedule.CronSpec) (schedule.Job, error) {
+	return s.b.CreateCronSchedule(ctx, workspaceID, spec)
+}
+
+func (s *swarmShim) ListSchedules(sessionID string) ([]schedule.Job, error) {
+	return s.b.ListSchedules(sessionID)
+}
+
+func (s *swarmShim) DeleteSchedule(id, ownerSessionID string) error {
+	return s.b.DeleteSchedule(id, ownerSessionID)
 }

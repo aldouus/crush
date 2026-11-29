@@ -29,6 +29,7 @@ import (
 	"github.com/taigrr/crush/internal/proto"
 	"github.com/taigrr/crush/internal/pubsub"
 	"github.com/taigrr/crush/internal/question"
+	"github.com/taigrr/crush/internal/schedule"
 	"github.com/taigrr/crush/internal/session"
 	"github.com/taigrr/crush/internal/sessionimport"
 	"github.com/taigrr/crush/internal/shell"
@@ -2125,4 +2126,19 @@ func (w *ClientWorkspace) refreshWorktreeAsync(sessionID string) {
 			}
 		}
 	}()
+}
+
+// ListSchedules returns every scheduled wake-up on the server.
+func (w *ClientWorkspace) ListSchedules(ctx context.Context) ([]schedule.Job, error) {
+	return w.c().ListSchedules(ctx)
+}
+
+// DeleteSchedule removes a scheduled wake-up.
+func (w *ClientWorkspace) DeleteSchedule(ctx context.Context, id string) error {
+	return w.c().DeleteSchedule(ctx, id)
+}
+
+// SetSchedulePaused pauses or resumes a scheduled wake-up.
+func (w *ClientWorkspace) SetSchedulePaused(ctx context.Context, id string, paused bool) error {
+	return w.c().SetSchedulePaused(ctx, id, paused)
 }

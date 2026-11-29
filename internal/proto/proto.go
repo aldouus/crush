@@ -642,3 +642,9 @@ type SessionBatchRequest struct {
 type SessionBatchResult struct {
 	Failed map[string]string `json:"failed,omitempty"`
 }
+
+// SchedulePause is the request body for pausing or resuming a scheduled
+// wake-up.
+type SchedulePause struct {
+	Paused bool `json:"paused"`
+}
