@@ -228,17 +228,20 @@ func (s *Store) Compact() error {
 }
 
 // CanonicalPath returns the absolute, cleaned, symlink-resolved form of
-// p, so one directory reached through different spellings (for example
+// absolute p, so one directory reached through different spellings (for example
 // a symlinked parent) always yields the same key. When p does not exist,
 // its deepest existing ancestor is resolved and the remainder re-joined.
 func CanonicalPath(p string) string {
 	if p == "" {
 		return ""
 	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return filepath.Clean(p)
+	// Non-absolute input (including drive-less "/x" on Windows) is
+	// returned untouched: resolving it against the process cwd or
+	// current drive would invent a root the caller never named.
+	if !filepath.IsAbs(p) {
+		return p
 	}
+	abs := filepath.Clean(p)
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		return resolved
 	}
