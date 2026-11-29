@@ -25,6 +25,9 @@ type MoveSessionResponse struct {
 	Plan           transfer.Plan `json:"plan"`
 	BackupPath     string        `json:"backup_path,omitempty"`
 	Resumed        bool          `json:"resumed,omitempty"`
+	// Installs are dependency installs started (or skipped) on the
+	// destination for package dirs whose node_modules was not copied.
+	Installs []transfer.Install `json:"installs,omitempty"`
 }
 
 // TransferPreflightRequest asks a destination how it would receive a
@@ -50,11 +53,12 @@ type TransferPreflightResponse struct {
 
 // TransferImportResponse reports an applied bundle.
 type TransferImportResponse struct {
-	Root       string        `json:"root"`
-	SessionID  string        `json:"session_id"`
-	Plan       transfer.Plan `json:"plan"`
-	BackupPath string        `json:"backup_path,omitempty"`
-	Resumed    bool          `json:"resumed,omitempty"`
+	Root       string             `json:"root"`
+	SessionID  string             `json:"session_id"`
+	Plan       transfer.Plan      `json:"plan"`
+	BackupPath string             `json:"backup_path,omitempty"`
+	Resumed    bool               `json:"resumed,omitempty"`
+	Installs   []transfer.Install `json:"installs,omitempty"`
 }
 
 // MigrateRequest asks for a migration plan.

@@ -67,6 +67,9 @@ type Manifest struct {
 	// WasBusy is true when the session had an in-flight turn that was
 	// paused for the move; the receiver may resume it.
 	WasBusy bool `json:"was_busy,omitempty"`
+	// InstallDirs are package directories (relative to Root) whose
+	// node_modules was left out; the receiver reinstalls them.
+	InstallDirs []string `json:"install_dirs,omitempty"`
 }
 
 // GitState is a snapshot of a repository's position.
