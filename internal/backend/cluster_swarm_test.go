@@ -26,7 +26,7 @@ func (f *fakeCreateBridge) SwarmCreate(_ context.Context, nodeID string, req Swa
 func TestCreateSwarmSessionOnNode(t *testing.T) {
 	b, _ := newTestBackend(t)
 	require.False(t, b.ClusterActive())
-	_, err := b.CreateSwarmSessionOnNode(t.Context(), "mini1", "/p", "t", "")
+	_, err := b.CreateSwarmSessionOnNode(t.Context(), "", "mini1", "/p", "t", "")
 	require.ErrorIs(t, err, ErrNoCluster)
 
 	fb := &fakeCreateBridge{nodes: []cluster.NodeDashboard{
@@ -39,25 +39,25 @@ func TestCreateSwarmSessionOnNode(t *testing.T) {
 	b.SetClusterBridge(fb)
 	require.True(t, b.ClusterActive())
 
-	res, err := b.CreateSwarmSessionOnNode(t.Context(), "MINI1", "/src/proj", "title", "large")
+	res, err := b.CreateSwarmSessionOnNode(t.Context(), "", "MINI1", "/src/proj", "title", "large")
 	require.NoError(t, err)
 	require.Equal(t, "46e4a1eb-1", res.NodeID)
 	require.Equal(t, []string{"46e4a1eb-1"}, fb.created)
 	require.Equal(t, SwarmCreateRequest{Path: "/src/proj", Title: "title", ModelRef: "large"}, fb.req)
 
-	_, err = b.CreateSwarmSessionOnNode(t.Context(), "46e4", "/p", "", "")
+	_, err = b.CreateSwarmSessionOnNode(t.Context(), "", "46e4", "/p", "", "")
 	require.ErrorContains(t, err, "ambiguous")
 
-	_, err = b.CreateSwarmSessionOnNode(t.Context(), "46e4ff", "/p", "", "")
+	_, err = b.CreateSwarmSessionOnNode(t.Context(), "", "46e4ff", "/p", "", "")
 	require.ErrorContains(t, err, "offline")
 
-	_, err = b.CreateSwarmSessionOnNode(t.Context(), "nope", "/p", "", "")
+	_, err = b.CreateSwarmSessionOnNode(t.Context(), "", "nope", "/p", "", "")
 	require.ErrorIs(t, err, ErrClusterNodeNotFound)
 
-	_, err = b.CreateSwarmSessionOnNode(t.Context(), "dup", "/p", "", "")
+	_, err = b.CreateSwarmSessionOnNode(t.Context(), "", "dup", "/p", "", "")
 	require.ErrorContains(t, err, "ambiguous")
 
-	_, err = b.CreateSwarmSessionOnNode(t.Context(), "laptop", "relative", "", "")
+	_, err = b.CreateSwarmSessionOnNode(t.Context(), "", "laptop", "relative", "", "")
 	require.ErrorIs(t, err, ErrSwarmPathNotDir)
 	require.Len(t, fb.created, 1)
 }

@@ -29,8 +29,9 @@ type ClusterBackend interface {
 	ClusterNodes(ctx context.Context) ([]ClusterNode, error)
 	// CreateSessionOnNode creates a session in the workspace rooted at
 	// path on node (name, ID, or ID prefix). path is resolved on that
-	// node.
-	CreateSessionOnNode(ctx context.Context, node, path, title, modelRef string) (SwarmLookupResult, error)
+	// node. When senderWorkspaceID has yolo on, the target workspace
+	// gets yolo turned on too.
+	CreateSessionOnNode(ctx context.Context, senderWorkspaceID, node, path, title, modelRef string) (SwarmLookupResult, error)
 }
 
 // ClusterNode is a cluster member with its latest health sample.
@@ -222,7 +223,7 @@ func runClusterSpawn(
 	if title == "" {
 		title = firstLine(params.Prompt, 60)
 	}
-	target, err := cb.CreateSessionOnNode(ctx, node, path, title, strings.TrimSpace(params.Model))
+	target, err := cb.CreateSessionOnNode(ctx, sender.workspaceID, node, path, title, strings.TrimSpace(params.Model))
 	if err != nil {
 		if isContextErr(err) {
 			return fantasy.ToolResponse{}, err

@@ -85,6 +85,7 @@ Special addresses:
   existing addresses.
   The new session is picked up by any attached client's sidebar; the
   agent runs immediately.
+  If your workspace has yolo on, the workspace you spawn into gets yolo turned on too (never turned off).
 
 The receiving session sees the message as a user turn prefixed with
 `message from <color-animal>:`. The sender's color/animal and workspace

@@ -20,7 +20,7 @@ func (s *stubClusterBackend) ClusterNodes(context.Context) ([]ClusterNode, error
 	return s.nodes, nil
 }
 
-func (s *stubClusterBackend) CreateSessionOnNode(context.Context, string, string, string, string) (SwarmLookupResult, error) {
+func (s *stubClusterBackend) CreateSessionOnNode(context.Context, string, string, string, string, string) (SwarmLookupResult, error) {
 	return SwarmLookupResult{}, nil
 }
 
