@@ -16,7 +16,7 @@ Address formats accepted:
 
 Every form works for sessions on this node and on other cluster nodes.
 Multi-word animals are written with hyphens (`lime-crane-fly-091d`);
-spaces are accepted too (`lime crane fly`).
+a space inside the animal is accepted too (`lime-crane fly`).
 
 Archived and sleeping targets:
 

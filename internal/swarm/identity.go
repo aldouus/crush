@@ -193,6 +193,12 @@ func ParseAddress(s string) (Address, bool) {
 	if isUUIDShape(lower) {
 		return Address{Raw: raw, SessionID: lower}, true
 	}
+	// Spaces are accepted inside a multi-word animal ("lime-crane fly"),
+	// but the input must already be hyphen-delimited: otherwise free
+	// text like "not an address" would parse as a color-animal.
+	if !strings.Contains(raw, "-") {
+		return Address{}, false
+	}
 	parts := strings.Split(lower, "-")
 	if len(parts) < 2 {
 		return Address{}, false

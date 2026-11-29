@@ -57,7 +57,7 @@ func TestSwarmLookupDetachedAddressForms(t *testing.T) {
 	require.NoError(t, b.registry.Add(registry.Entry{Root: "/proj/sleeping", DataDir: dataDir}))
 	ctx := t.Context()
 
-	for _, addr := range []string{"lime-crane-fly", "lime crane fly", "lime-crane-fly-091d", "LIME-Crane fly-091D"} {
+	for _, addr := range []string{"lime-crane-fly", "lime-crane fly", "lime-crane-fly-091d", "LIME-Crane fly-091D"} {
 		res, err := b.LookupLocalSwarmAddress(ctx, addr)
 		require.NoError(t, err, addr)
 		require.Equal(t, "s-crane-091d", res.SessionID, addr)

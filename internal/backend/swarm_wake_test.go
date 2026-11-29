@@ -55,7 +55,7 @@ func TestSwarmResolveAndWake(t *testing.T) {
 	require.Equal(t, "crane fly", sess.Animal)
 	short := sess.ID[len(sess.ID)-4:]
 
-	for _, addr := range []string{"lime-crane-fly-" + short, "lime crane fly " + short} {
+	for _, addr := range []string{"lime-crane-fly-" + short, "lime-crane fly-" + short} {
 		got, err := b.LookupSwarmAddress(ctx, addr)
 		require.NoError(t, err, addr)
 		require.Equal(t, sess.ID, got.SessionID, addr)
