@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // Install describes a dependency install to run in a package directory
@@ -87,7 +88,7 @@ func PlanInstalls(root string, dirs []string, lookPath func(string) (string, err
 	out := make([]Install, 0, len(dirs))
 	for _, rel := range dirs {
 		clean := path.Clean(rel)
-		if path.IsAbs(clean) || !filepath.IsLocal(filepath.FromSlash(clean)) && clean != "." {
+		if strings.Contains(clean, "..") || path.IsAbs(clean) || !filepath.IsLocal(filepath.FromSlash(clean)) && clean != "." {
 			out = append(out, Install{Dir: rel, Status: "skipped", Error: "unsafe package path"})
 			continue
 		}
