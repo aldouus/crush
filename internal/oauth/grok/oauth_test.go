@@ -114,6 +114,21 @@ func TestRefreshToken(t *testing.T) {
 	require.Greater(t, refreshed.ExpiresAt, int64(0))
 }
 
+func TestRefreshTokenSendsClientHeaders(t *testing.T) {
+	t.Parallel()
+
+	tokenURL, requests := tokenStub(t, http.StatusOK, map[string]any{"access_token": "a"})
+	_, err := RefreshToken(t.Context(), &oauth.Token{
+		RefreshToken: "r",
+		Client:       &oauth.OAuthClient{ClientID: "client-abc", TokenURL: tokenURL},
+	})
+	require.NoError(t, err)
+
+	req := <-requests
+	require.Equal(t, clientVersion, req.header.Get("x-grok-client-version"))
+	require.Equal(t, userAgent, req.header.Get("User-Agent"))
+}
+
 func TestRefreshTokenKeepsRefreshTokenWhenOmitted(t *testing.T) {
 	t.Parallel()
 

@@ -1,16 +1,16 @@
 package grok
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/taigrr/crush/internal/oauth"
+	"golang.org/x/oauth2"
 )
 
 const (
@@ -78,6 +78,24 @@ func TokenFromCredentials(ctx context.Context, creds *Credentials) *oauth.Token 
 	return tok
 }
 
+// The xAI authorization server expects the Grok CLI's identifying
+// headers on token requests.
+var tokenClient = oauth.NewTokenClient(map[string]string{
+	"User-Agent":            userAgent,
+	"x-grok-client-version": clientVersion,
+})
+
+func newConfig(clientID, authURL, tokenURL string) *oauth2.Config {
+	return &oauth2.Config{
+		ClientID: clientID,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:   authURL,
+			TokenURL:  tokenURL,
+			AuthStyle: oauth2.AuthStyleInParams,
+		},
+	}
+}
+
 // RefreshToken exchanges the token's refresh token for a fresh access
 // token using the xAI OIDC token endpoint. The returned token preserves
 // the client metadata needed for future refreshes.
@@ -85,87 +103,28 @@ func RefreshToken(ctx context.Context, token *oauth.Token) (*oauth.Token, error)
 	if token == nil || token.RefreshToken == "" {
 		return nil, fmt.Errorf("grok: no refresh token available")
 	}
-	clientID := ""
-	tokenURL := defaultTokenURL
+	var clientID, tokenURL string
 	if token.Client != nil {
-		if token.Client.ClientID != "" {
-			clientID = token.Client.ClientID
-		}
-		if token.Client.TokenURL != "" {
-			tokenURL = token.Client.TokenURL
-		}
+		clientID, tokenURL = token.Client.ClientID, token.Client.TokenURL
 	}
 	if clientID == "" {
 		return nil, fmt.Errorf("grok: missing OIDC client ID for refresh")
 	}
 
-	form := url.Values{}
-	form.Set("grant_type", "refresh_token")
-	form.Set("refresh_token", token.RefreshToken)
-	form.Set("client_id", clientID)
-	// Deliberately omit scope: RFC 6749 §6 defaults a refresh to the
-	// originally-granted scope, and sending Crush's superset scope with
-	// the grok CLI's client_id (which may have been granted a narrower
-	// set) would trigger invalid_scope and break the disk-import flow.
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	// The config carries no scopes and a refresh sends none: RFC 6749 §6
+	// defaults to the originally-granted scope, and sending Crush's
+	// superset with the grok CLI's client_id (which may have been granted
+	// a narrower set) would trigger invalid_scope and break the
+	// disk-import flow.
+	conf := newConfig(clientID, "", cmp.Or(tokenURL, defaultTokenURL))
+	// With no access token the source refreshes immediately, and keeps
+	// the old refresh token when the response does not rotate it.
+	source := conf.TokenSource(oauth.WithTokenClient(ctx, tokenClient), &oauth2.Token{RefreshToken: token.RefreshToken})
+	tok, err := source.Token()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("grok: token refresh failed: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("x-grok-client-version", clientVersion)
-
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("grok: token refresh failed: status %d body %q", resp.StatusCode, string(body))
-	}
-
-	var result struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-		ExpiresIn    int    `json:"expires_in"`
-	}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("grok: could not decode token response: %w", err)
-	}
-	if result.AccessToken == "" {
-		return nil, fmt.Errorf("grok: token response missing access_token")
-	}
-
-	refreshed := &oauth.Token{
-		AccessToken:  result.AccessToken,
-		RefreshToken: result.RefreshToken,
-		ExpiresIn:    result.ExpiresIn,
-		Client: &oauth.OAuthClient{
-			ClientID: clientID,
-			TokenURL: tokenURL,
-		},
-	}
-	// IdPs that rotate refresh tokens omit the field on reuse; keep the
-	// previous one so the credential stays refreshable.
-	if refreshed.RefreshToken == "" {
-		refreshed.RefreshToken = token.RefreshToken
-	}
-	// expires_in is OPTIONAL per RFC 6749. Without it, SetExpiresAt would
-	// mark the token immediately expired and every request would trigger
-	// another network refresh. Fall back to a conservative lifetime.
-	if refreshed.ExpiresIn <= 0 {
-		refreshed.ExpiresIn = defaultAccessTokenTTL
-	}
-	refreshed.SetExpiresAt()
-	return refreshed, nil
+	return oauth.FromOAuth2(tok, conf, defaultAccessTokenTTL), nil
 }
 
 // discoverTokenURL fetches the OIDC discovery document to resolve the

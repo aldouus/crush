@@ -1,8 +1,8 @@
 package grok
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,26 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/taigrr/crush/internal/oauth"
 )
-
-func TestGeneratePKCE(t *testing.T) {
-	t.Parallel()
-
-	verifier, challenge, err := generatePKCE()
-	require.NoError(t, err)
-	require.NotEmpty(t, verifier)
-	require.NotEmpty(t, challenge)
-
-	// challenge must be base64url(sha256(verifier)), no padding.
-	sum := sha256.Sum256([]byte(verifier))
-	want := base64.RawURLEncoding.EncodeToString(sum[:])
-	require.Equal(t, want, challenge)
-
-	// Distinct invocations produce distinct verifiers.
-	verifier2, _, err := generatePKCE()
-	require.NoError(t, err)
-	require.NotEqual(t, verifier, verifier2)
-}
 
 func TestStartLoginBuildsAuthURL(t *testing.T) {
 	t.Parallel()
@@ -40,78 +22,147 @@ func TestStartLoginBuildsAuthURL(t *testing.T) {
 
 	u, err := url.Parse(session.AuthURL)
 	require.NoError(t, err)
+	require.Equal(t, defaultAuthURL, u.Scheme+"://"+u.Host+u.Path)
 	q := u.Query()
 	require.Equal(t, "code", q.Get("response_type"))
 	require.Equal(t, oauthClientID, q.Get("client_id"))
 	require.Equal(t, "S256", q.Get("code_challenge_method"))
 	require.NotEmpty(t, q.Get("code_challenge"))
-	require.NotEmpty(t, q.Get("state"))
+	require.Equal(t, session.callback.State, q.Get("state"))
 	require.NotEmpty(t, q.Get("nonce"))
 	require.Equal(t, scope, q.Get("scope"))
 	require.True(t, strings.HasPrefix(q.Get("redirect_uri"), "http://127.0.0.1:"))
-	require.True(t, strings.HasSuffix(q.Get("redirect_uri"), "/callback"))
+	require.True(t, strings.HasSuffix(q.Get("redirect_uri"), callbackPath))
 }
 
-func TestLoginSessionExchangeCode(t *testing.T) {
+func TestLoginSessionWait(t *testing.T) {
 	t.Parallel()
 
-	var gotForm url.Values
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
-		gotForm = r.Form
-		require.Equal(t, clientVersion, r.Header.Get("x-grok-client-version"))
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"access_token":"acc","refresh_token":"ref","expires_in":3600}`))
-	}))
-	defer srv.Close()
+	tokenURL, requests := tokenStub(t, http.StatusOK, map[string]any{
+		"access_token": "acc", "refresh_token": "ref", "expires_in": 3600,
+	})
+	session, err := newLoginSession(t.Context(), defaultAuthURL, tokenURL)
+	require.NoError(t, err)
+	wait := startWait(t, session)
 
-	session := &LoginSession{
-		clientID:     oauthClientID,
-		tokenURL:     srv.URL,
-		redirectURI:  "http://127.0.0.1:12345/callback",
-		codeVerifier: "verifier-abc",
+	status, body := redirect(t, session, url.Values{"code": {"auth-code-1"}, "state": {session.callback.State}})
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, body, "Authentication complete")
+
+	got := <-wait
+	require.NoError(t, got.err)
+	require.Equal(t, "acc", got.token.AccessToken)
+	require.Equal(t, "ref", got.token.RefreshToken)
+	require.Equal(t, oauthClientID, got.token.Client.ClientID)
+	require.Equal(t, tokenURL, got.token.Client.TokenURL)
+	require.False(t, got.token.IsExpired())
+
+	req := <-requests
+	require.Equal(t, "authorization_code", req.form.Get("grant_type"))
+	require.Equal(t, "auth-code-1", req.form.Get("code"))
+	require.Equal(t, session.callback.RedirectURI, req.form.Get("redirect_uri"))
+	require.Equal(t, oauthClientID, req.form.Get("client_id"))
+	require.Equal(t, session.verifier, req.form.Get("code_verifier"))
+	require.Equal(t, clientVersion, req.header.Get("x-grok-client-version"))
+	require.Equal(t, userAgent, req.header.Get("User-Agent"))
+}
+
+func TestLoginSessionWaitDefaultsExpiryWhenOmitted(t *testing.T) {
+	t.Parallel()
+
+	tokenURL, _ := tokenStub(t, http.StatusOK, map[string]any{"access_token": "acc"})
+	session, err := newLoginSession(t.Context(), defaultAuthURL, tokenURL)
+	require.NoError(t, err)
+	wait := startWait(t, session)
+
+	redirect(t, session, url.Values{"code": {"c"}, "state": {session.callback.State}})
+	got := <-wait
+	require.NoError(t, got.err)
+	require.Equal(t, defaultAccessTokenTTL, got.token.ExpiresIn)
+	require.False(t, got.token.IsExpired())
+}
+
+func TestLoginSessionWaitIgnoresStateMismatch(t *testing.T) {
+	t.Parallel()
+
+	tokenURL, requests := tokenStub(t, http.StatusOK, map[string]any{"access_token": "acc"})
+	session, err := newLoginSession(t.Context(), defaultAuthURL, tokenURL)
+	require.NoError(t, err)
+	wait := startWait(t, session)
+
+	status, _ := redirect(t, session, url.Values{"code": {"abc"}, "state": {"WRONG"}})
+	require.Equal(t, http.StatusBadRequest, status)
+	select {
+	case got := <-wait:
+		t.Fatalf("sign-in ended on a foreign request: %v", got.err)
+	case <-requests:
+		t.Fatal("a foreign request reached the token endpoint")
+	default:
 	}
 
-	token, err := session.exchangeCode(t.Context(), "auth-code-1")
-	require.NoError(t, err)
-	require.Equal(t, "acc", token.AccessToken)
-	require.Equal(t, "ref", token.RefreshToken)
-	require.Equal(t, oauthClientID, token.Client.ClientID)
-	require.Equal(t, srv.URL, token.Client.TokenURL)
-	require.Greater(t, token.ExpiresAt, int64(0))
-
-	require.Equal(t, "authorization_code", gotForm.Get("grant_type"))
-	require.Equal(t, "auth-code-1", gotForm.Get("code"))
-	require.Equal(t, "http://127.0.0.1:12345/callback", gotForm.Get("redirect_uri"))
-	require.Equal(t, oauthClientID, gotForm.Get("client_id"))
-	require.Equal(t, "verifier-abc", gotForm.Get("code_verifier"))
+	status, _ = redirect(t, session, url.Values{"code": {"real"}, "state": {session.callback.State}})
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, (<-wait).err)
+	require.Equal(t, "real", (<-requests).form.Get("code"))
 }
 
-func TestLoginSessionWaitRejectsStateMismatch(t *testing.T) {
+func TestLoginSessionWaitReportsExchangeFailure(t *testing.T) {
 	t.Parallel()
 
-	session, err := newLoginSession(t.Context(), defaultAuthURL, defaultTokenURL)
+	tokenURL, _ := tokenStub(t, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
+	session, err := newLoginSession(t.Context(), defaultAuthURL, tokenURL)
 	require.NoError(t, err)
+	wait := startWait(t, session)
 
-	u, err := url.Parse(session.AuthURL)
-	require.NoError(t, err)
-	redirectURI := u.Query().Get("redirect_uri")
+	status, body := redirect(t, session, url.Values{"code": {"c"}, "state": {session.callback.State}})
+	require.Equal(t, http.StatusBadRequest, status)
+	require.Contains(t, body, "Authentication failed")
+	require.ErrorContains(t, (<-wait).err, "invalid_grant")
+}
 
-	// Fire a callback with a wrong state once Wait is serving.
-	errCh := make(chan error, 1)
-	go func() {
-		_, err := session.Wait(t.Context())
-		errCh <- err
-	}()
+type tokenRequest struct {
+	form   url.Values
+	header http.Header
+}
 
-	require.Eventually(t, func() bool {
-		resp, err := http.Get(redirectURI + "?code=abc&state=WRONG")
-		if err != nil {
-			return false
+func tokenStub(t *testing.T, status int, reply map[string]any) (string, <-chan tokenRequest) {
+	t.Helper()
+	requests := make(chan tokenRequest, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-		_ = resp.Body.Close()
-		return true
-	}, 2e9, 2e7)
+		requests <- tokenRequest{form: r.PostForm, header: r.Header}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(reply)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, requests
+}
 
-	require.ErrorContains(t, <-errCh, "state mismatch")
+type waitResult struct {
+	token *oauth.Token
+	err   error
+}
+
+func startWait(t *testing.T, session *LoginSession) <-chan waitResult {
+	t.Helper()
+	ch := make(chan waitResult, 1)
+	go func() {
+		token, err := session.Wait(t.Context())
+		ch <- waitResult{token, err}
+	}()
+	return ch
+}
+
+func redirect(t *testing.T, session *LoginSession, q url.Values) (int, string) {
+	t.Helper()
+	resp, err := http.Get(session.callback.RedirectURI + "?" + q.Encode())
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(body)
 }
