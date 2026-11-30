@@ -268,20 +268,17 @@ func loginGrok(c *client.Client, wsID string, force bool) error {
 func loginOpenAI(c *client.Client, wsID string, force bool) error {
 	ctx := getLoginContext()
 
+	signIn := chatGPTSignIn(ctx, c, wsID)
+	if signIn != nil && !force {
+		fmt.Println("You are already logged in to OpenAI with a ChatGPT account.")
+		fmt.Println("Use --force to re-authenticate.")
+		return nil
+	}
+	// Reusing the issued client ID keeps OpenAI from registering a second
+	// agent for the same account.
 	var issuedClientID string
-	if cfg, err := c.GetConfig(ctx, wsID); err == nil && cfg != nil {
-		if pc, ok := cfg.Providers.Get("openai"); ok && pc.OAuthToken != nil {
-			if !force {
-				fmt.Println("You are already logged in to OpenAI with a ChatGPT account.")
-				fmt.Println("Use --force to re-authenticate.")
-				return nil
-			}
-			// Reusing the issued client ID keeps OpenAI from registering
-			// a second agent for the same account.
-			if pc.OAuthToken.Client != nil {
-				issuedClientID = pc.OAuthToken.Client.ClientID
-			}
-		}
+	if signIn != nil && signIn.Client != nil {
+		issuedClientID = signIn.Client.ClientID
 	}
 
 	token, err := openaiBrowserLogin(ctx, issuedClientID)
@@ -297,6 +294,15 @@ func loginOpenAI(c *client.Client, wsID string, force bool) error {
 	fmt.Println("You're now authenticated with your ChatGPT account!")
 	fmt.Println("OpenAI models now use your ChatGPT plan. A saved API key is kept and used again after `crush logout openai`.")
 	return nil
+}
+
+func chatGPTSignIn(ctx context.Context, c *client.Client, wsID string) *oauth.Token {
+	cfg, err := c.GetConfig(ctx, wsID)
+	if err != nil || cfg == nil {
+		return nil
+	}
+	pc, _ := cfg.Providers.Get("openai")
+	return pc.OAuthToken
 }
 
 func openaiBrowserLogin(ctx context.Context, issuedClientID string) (*oauth.Token, error) {
