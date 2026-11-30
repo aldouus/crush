@@ -101,6 +101,7 @@ func (m *UI) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	// Add status and help layer. Minimal mode replaces the help row with
 	// the gx status line.
 	m.status.SetHideHelp(isOnboarding)
+	m.status.SetMinimal(m.minimalMode)
 	if m.minimalMode {
 		indent := max(0, layout.editor.Min.X-layout.status.Min.X) + 2
 		m.status.SetLine(m.minimalStatusLine(layout.status.Dx()), indent)
