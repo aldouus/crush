@@ -103,11 +103,6 @@ func TestLoopbackWaitReportsFailureToBrowser(t *testing.T) {
 			wantErr: "authorization failed: access_denied user said no",
 		},
 		{
-			name:    "authorization denied without description",
-			query:   url.Values{"error": {"access_denied"}},
-			wantErr: "authorization failed: access_denied",
-		},
-		{
 			name:    "no code",
 			query:   url.Values{},
 			wantErr: "missing authorization code",

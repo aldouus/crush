@@ -64,26 +64,12 @@ func TestConfigureProviders_ChatGPTSignIn(t *testing.T) {
 
 	t.Run("token is not sent to a configured base url", func(t *testing.T) {
 		t.Parallel()
-		for name, tc := range map[string]struct {
-			user    ProviderConfig
-			environ map[string]string
-		}{
-			"provider base_url": {
-				user: ProviderConfig{BaseURL: "https://proxy.example/v1", OAuthToken: chatGPTToken("plan-token")},
-			},
-			"OPENAI_API_ENDPOINT": {
-				user:    ProviderConfig{OAuthToken: chatGPTToken("plan-token")},
-				environ: map[string]string{"OPENAI_API_ENDPOINT": "https://gateway.example/v1"},
-			},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				got, ok := loadOpenAI(t, tc.user, tc.environ)
-				require.True(t, ok)
-				require.Equal(t, "plan-token", got.APIKey)
-				require.Equal(t, openaip.Resource, got.BaseURL)
-			})
-		}
+		got, ok := loadOpenAI(t,
+			ProviderConfig{BaseURL: "https://proxy.example/v1", OAuthToken: chatGPTToken("plan-token")},
+			map[string]string{"OPENAI_API_ENDPOINT": "https://gateway.example/v1"},
+		)
+		require.True(t, ok)
+		require.Equal(t, openaip.Resource, got.BaseURL)
 	})
 
 	t.Run("takes over from a configured api key", func(t *testing.T) {

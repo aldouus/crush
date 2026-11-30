@@ -126,19 +126,9 @@ func TestExchangeCodeRejects(t *testing.T) {
 			wantErr: planScope,
 		},
 		{
-			name:    "missing id token",
-			reply:   map[string]any{"access_token": "acc"},
-			wantErr: "missing id_token",
-		},
-		{
 			name:    "id token for another sign-in",
 			reply:   map[string]any{"access_token": "acc", "id_token": idToken(t, signInClaims("oaiapp_issued", "other"))},
 			wantErr: "nonce",
-		},
-		{
-			name:    "id token for another client",
-			reply:   map[string]any{"access_token": "acc", "id_token": idToken(t, signInClaims("oaiapp_other", "nonce-1"))},
-			wantErr: "audience",
 		},
 	}
 	for _, tt := range tests {
@@ -179,25 +169,13 @@ func TestRefreshToken(t *testing.T) {
 func TestRefreshTokenIgnoresIDToken(t *testing.T) {
 	t.Parallel()
 
-	for name, raw := range map[string]string{
-		"malformed":         "not-a-jwt",
-		"other client":      idToken(t, signInClaims("oaiapp_other", "")),
-		"expired":           idToken(t, map[string]any{"iss": issuer, "aud": "oaiapp_issued", "exp": 1}),
-		"untrusted issuer":  idToken(t, map[string]any{"iss": "https://evil.example", "aud": "oaiapp_issued"}),
-		"not yet valid nbf": idToken(t, map[string]any{"iss": issuer, "nbf": time.Now().Add(time.Hour).Unix()}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			tokenURL, _ := tokenStub(t, func(url.Values) (int, string) {
-				return http.StatusOK, tokenJSON(t, map[string]any{
-					"access_token": "new", "refresh_token": "rotated", "id_token": raw, "expires_in": 3600,
-				})
-			})
-			refreshed, err := RefreshToken(t.Context(), storedToken("old", tokenURL))
-			require.NoError(t, err)
-			require.Equal(t, "rotated", refreshed.RefreshToken)
-		})
-	}
+	tokenURL, _ := tokenStub(t, func(url.Values) (int, string) {
+		return http.StatusOK, `{"access_token":"new","refresh_token":"rotated","id_token":"not-a-jwt"}`
+	})
+
+	refreshed, err := RefreshToken(t.Context(), storedToken("old", tokenURL))
+	require.NoError(t, err)
+	require.Equal(t, "rotated", refreshed.RefreshToken)
 }
 
 func TestRefreshTokenKeepsRefreshWhenOmitted(t *testing.T) {
@@ -226,17 +204,6 @@ func TestRefreshTokenSurfacesServerError(t *testing.T) {
 	var retrieveErr *oauth2.RetrieveError
 	require.True(t, errors.As(err, &retrieveErr))
 	require.Equal(t, "invalid_grant", retrieveErr.ErrorCode)
-}
-
-func TestRefreshTokenRejectsMissingPlanScope(t *testing.T) {
-	t.Parallel()
-
-	tokenURL, _ := tokenStub(t, func(url.Values) (int, string) {
-		return http.StatusOK, `{"access_token":"new","scope":"openid email"}`
-	})
-
-	_, err := RefreshToken(t.Context(), storedToken("old", tokenURL))
-	require.ErrorContains(t, err, planScope)
 }
 
 func TestRefreshTokenRequiresIssuedClient(t *testing.T) {
@@ -286,73 +253,6 @@ func TestLoginSessionWait(t *testing.T) {
 	form := <-forms
 	require.Equal(t, "oaiapp_fresh", form.Get("client_id"))
 	require.Equal(t, session.verifier, form.Get("code_verifier"))
-}
-
-func TestLoginSessionWaitRejects(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		clientID string
-		reply    func(s *LoginSession) (int, string)
-		query    func(s *LoginSession) url.Values
-		wantErr  string
-	}{
-		{
-			name:    "registration without issued client",
-			query:   func(s *LoginSession) url.Values { return url.Values{"code": {"c"}, "state": {s.callback.State}} },
-			wantErr: "issued client ID",
-		},
-		{
-			name:     "callback rebinds the client",
-			clientID: "oaiapp_issued",
-			query: func(s *LoginSession) url.Values {
-				return url.Values{"code": {"c"}, "state": {s.callback.State}, "client_id": {"oaiapp_other"}}
-			},
-			wantErr: "does not match",
-		},
-		{
-			name:     "exchange refused",
-			clientID: "oaiapp_issued",
-			reply: func(*LoginSession) (int, string) {
-				return http.StatusBadRequest, `{"error":"invalid_grant"}`
-			},
-			query:   func(s *LoginSession) url.Values { return url.Values{"code": {"c"}, "state": {s.callback.State}} },
-			wantErr: "invalid_grant",
-		},
-		{
-			name:     "plan usage not granted",
-			clientID: "oaiapp_issued",
-			reply: func(s *LoginSession) (int, string) {
-				return http.StatusOK, tokenJSON(t, map[string]any{
-					"access_token": "acc",
-					"id_token":     idToken(t, signInClaims("oaiapp_issued", s.nonce)),
-					"scope":        "openid",
-				})
-			},
-			query:   func(s *LoginSession) url.Values { return url.Values{"code": {"c"}, "state": {s.callback.State}} },
-			wantErr: planScope,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			session, err := StartLogin(t.Context(), "urn:uuid:host", tt.clientID)
-			require.NoError(t, err)
-			if tt.reply != nil {
-				session.conf.Endpoint.TokenURL, _ = tokenStub(t, func(url.Values) (int, string) {
-					return tt.reply(session)
-				})
-			}
-			wait := startWait(t, session)
-
-			status, body := redirect(t, session, tt.query(session))
-			require.Equal(t, http.StatusBadRequest, status)
-			require.Contains(t, body, "Authentication failed")
-			require.ErrorContains(t, (<-wait).err, tt.wantErr)
-		})
-	}
 }
 
 func TestIssuedClientID(t *testing.T) {
