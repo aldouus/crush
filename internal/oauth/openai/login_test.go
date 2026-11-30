@@ -1,9 +1,8 @@
 package openai
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
-	"fmt"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,68 +13,63 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/taigrr/crush/internal/oauth"
+	"golang.org/x/oauth2"
 )
 
-func TestNewPKCE(t *testing.T) {
-	t.Parallel()
-
-	key, err := newPKCE()
-	require.NoError(t, err)
-	require.NotEmpty(t, key.verifier)
-	require.NotEmpty(t, key.challenge)
-
-	sum := sha256.Sum256([]byte(key.verifier))
-	require.Equal(t, base64.RawURLEncoding.EncodeToString(sum[:]), key.challenge)
-
-	other, err := newPKCE()
-	require.NoError(t, err)
-	require.NotEqual(t, key.verifier, other.verifier)
-}
+const testRedirectURI = "http://127.0.0.1:1455/auth/callback"
 
 func TestAuthorizeURLFirstRegistration(t *testing.T) {
 	t.Parallel()
 
-	key := pkce{verifier: "v", challenge: "c"}
-	raw := authorizeURL("http://127.0.0.1:1455/auth/callback", DynamicClientID, "urn:uuid:host", "state", "nonce", key)
-	u, err := url.Parse(raw)
+	conf := newConfig(dynamicClientID, testRedirectURI, "")
+	u, err := url.Parse(authorizeURL(conf, "urn:uuid:host", "state", "nonce", "verifier"))
 	require.NoError(t, err)
-	require.Equal(t, AuthorizeURL, u.Scheme+"://"+u.Host+u.Path)
+	require.Equal(t, authURL, u.Scheme+"://"+u.Host+u.Path)
 
 	q := u.Query()
 	require.Equal(t, "code", q.Get("response_type"))
-	require.Equal(t, DynamicClientID, q.Get("client_id"))
-	require.Equal(t, AgentName, q.Get("agent_name_hint"))
+	require.Equal(t, dynamicClientID, q.Get("client_id"))
+	require.Equal(t, agentName, q.Get("agent_name_hint"))
 	require.Equal(t, "urn:uuid:host", q.Get("ext_agent_host_id"))
-	require.Equal(t, Scope, q.Get("scope"))
+	require.Equal(t, scope, q.Get("scope"))
 	require.Equal(t, Resource, q.Get("resource"))
+	require.Equal(t, "state", q.Get("state"))
+	require.Equal(t, "nonce", q.Get("nonce"))
 	require.Equal(t, "S256", q.Get("code_challenge_method"))
-	require.Equal(t, "c", q.Get("code_challenge"))
-	require.Equal(t, "http://127.0.0.1:1455/auth/callback", q.Get("redirect_uri"))
-	require.True(t, strings.Contains(q.Get("redirect_uri"), "127.0.0.1"))
-	require.NotContains(t, q.Get("redirect_uri"), "localhost")
+	require.Equal(t, oauth2.S256ChallengeFromVerifier("verifier"), q.Get("code_challenge"))
+	require.Equal(t, testRedirectURI, q.Get("redirect_uri"))
 }
 
 func TestAuthorizeURLReauthorizationOmitsNameHint(t *testing.T) {
 	t.Parallel()
 
-	raw := authorizeURL("http://127.0.0.1:9/auth/callback", "oaiapp_issued", "urn:uuid:host", "s", "n", pkce{challenge: "c"})
-	q := mustQuery(t, raw)
+	conf := newConfig("oaiapp_issued", testRedirectURI, "")
+	q := mustQuery(t, authorizeURL(conf, "urn:uuid:host", "s", "n", "v"))
 	require.Equal(t, "oaiapp_issued", q.Get("client_id"))
 	require.Empty(t, q.Get("agent_name_hint"))
 }
 
-func TestStartLoginBuildsLoopbackURL(t *testing.T) {
+func TestStartLogin(t *testing.T) {
 	t.Parallel()
 
-	session, err := newLoginSession(t.Context(), "urn:uuid:host", DynamicClientID)
+	first, err := StartLogin(t.Context(), "urn:uuid:host", "")
 	require.NoError(t, err)
-	defer session.Close()
+	defer first.Close()
 
-	q := mustQuery(t, session.AuthURL)
+	q := mustQuery(t, first.AuthURL)
 	require.True(t, strings.HasPrefix(q.Get("redirect_uri"), "http://127.0.0.1:"))
 	require.True(t, strings.HasSuffix(q.Get("redirect_uri"), callbackPath))
+	require.Equal(t, dynamicClientID, q.Get("client_id"))
 	require.NotEmpty(t, q.Get("state"))
 	require.NotEmpty(t, q.Get("nonce"))
+	require.NotEqual(t, q.Get("state"), q.Get("nonce"))
+
+	again, err := StartLogin(t.Context(), "urn:uuid:host", "oaiapp_issued")
+	require.NoError(t, err)
+	defer again.Close()
+	require.Equal(t, "oaiapp_issued", mustQuery(t, again.AuthURL).Get("client_id"))
+	require.NotEqual(t, first.callback.State, again.callback.State)
+	require.NotEqual(t, first.verifier, again.verifier)
 }
 
 func TestStartLoginRequiresHostID(t *testing.T) {
@@ -86,197 +80,292 @@ func TestStartLoginRequiresHostID(t *testing.T) {
 }
 
 func TestExchangeCode(t *testing.T) {
-	idToken := serveJWKS(t, map[string]any{
-		"iss": Issuer, "sub": "user", "aud": "oaiapp_issued", "nonce": "nonce-1",
-		"exp": time.Now().Add(time.Hour).Unix(),
+	t.Parallel()
+
+	tokenURL, forms := tokenStub(t, func(url.Values) (int, string) {
+		return http.StatusOK, tokenJSON(t, map[string]any{
+			"access_token":  "acc",
+			"refresh_token": "ref",
+			"id_token":      idToken(t, signInClaims("oaiapp_issued", "nonce-1")),
+			"expires_in":    3600,
+			"scope":         "openid " + planScope,
+		})
 	})
 
-	var got url.Values
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
-		got = r.Form
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"access_token":"acc","refresh_token":"ref","id_token":%q,"expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}`, idToken)
-	}))
-	defer srv.Close()
-
-	orig := tokenEndpoint
-	tokenEndpoint = srv.URL
-	t.Cleanup(func() { tokenEndpoint = orig })
-
-	token, err := exchangeCode(t.Context(), "auth-code", "http://127.0.0.1:1455/auth/callback", "oaiapp_issued", "verifier", "nonce-1")
+	conf := newConfig("oaiapp_issued", testRedirectURI, tokenURL)
+	token, err := exchangeCode(t.Context(), conf, "auth-code", "verifier", "nonce-1")
 	require.NoError(t, err)
 	require.Equal(t, "acc", token.AccessToken)
 	require.Equal(t, "ref", token.RefreshToken)
+	require.Equal(t, 3600, token.ExpiresIn)
+	require.Greater(t, token.ExpiresAt, time.Now().Unix())
 	require.Equal(t, "oaiapp_issued", token.Client.ClientID)
-	require.Equal(t, srv.URL, token.Client.TokenURL)
-	require.Greater(t, token.ExpiresAt, int64(0))
+	require.Equal(t, tokenURL, token.Client.TokenURL)
 
+	got := <-forms
 	require.Equal(t, "authorization_code", got.Get("grant_type"))
 	require.Equal(t, "auth-code", got.Get("code"))
 	require.Equal(t, "oaiapp_issued", got.Get("client_id"))
 	require.Equal(t, "verifier", got.Get("code_verifier"))
 	require.Equal(t, Resource, got.Get("resource"))
-	require.Equal(t, "http://127.0.0.1:1455/auth/callback", got.Get("redirect_uri"))
+	require.Equal(t, testRedirectURI, got.Get("redirect_uri"))
 }
 
-func TestExchangeCodeRejectsMissingPlanScope(t *testing.T) {
-	endpointMu.Lock()
-	t.Cleanup(endpointMu.Unlock)
+func TestExchangeCodeRejects(t *testing.T) {
+	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"access_token":"acc","expires_in":3600,"scope":"openid profile email"}`)
-	}))
-	defer srv.Close()
-
-	orig := tokenEndpoint
-	tokenEndpoint = srv.URL
-	t.Cleanup(func() { tokenEndpoint = orig })
-
-	_, err := exchangeCode(t.Context(), "code", "http://127.0.0.1:1/auth/callback", "oaiapp_issued", "v", "")
-	require.ErrorContains(t, err, PlanScope)
+	valid := idToken(t, signInClaims("oaiapp_issued", "nonce-1"))
+	tests := []struct {
+		name    string
+		reply   map[string]any
+		wantErr string
+	}{
+		{
+			name:    "missing plan scope",
+			reply:   map[string]any{"access_token": "acc", "id_token": valid, "scope": "openid profile email"},
+			wantErr: planScope,
+		},
+		{
+			name:    "missing id token",
+			reply:   map[string]any{"access_token": "acc"},
+			wantErr: "missing id_token",
+		},
+		{
+			name:    "id token for another sign-in",
+			reply:   map[string]any{"access_token": "acc", "id_token": idToken(t, signInClaims("oaiapp_issued", "other"))},
+			wantErr: "nonce",
+		},
+		{
+			name:    "id token for another client",
+			reply:   map[string]any{"access_token": "acc", "id_token": idToken(t, signInClaims("oaiapp_other", "nonce-1"))},
+			wantErr: "audience",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tokenURL, _ := tokenStub(t, func(url.Values) (int, string) {
+				return http.StatusOK, tokenJSON(t, tt.reply)
+			})
+			conf := newConfig("oaiapp_issued", testRedirectURI, tokenURL)
+			_, err := exchangeCode(t.Context(), conf, "code", "v", "nonce-1")
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestRefreshToken(t *testing.T) {
-	endpointMu.Lock()
-	t.Cleanup(endpointMu.Unlock)
+	t.Parallel()
 
-	var got url.Values
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
-		got = r.Form
-		_, _ = io.WriteString(w, `{"access_token":"new","refresh_token":"rotated","expires_in":3600}`)
-	}))
-	defer srv.Close()
+	tokenURL, forms := tokenStub(t, func(url.Values) (int, string) {
+		return http.StatusOK, `{"access_token":"new","refresh_token":"rotated","expires_in":1800}`
+	})
 
-	tok := &oauth.Token{
-		RefreshToken: "old",
-		Client:       &oauth.OAuthClient{ClientID: "oaiapp_issued", TokenURL: srv.URL},
-	}
-	refreshed, err := RefreshToken(t.Context(), tok)
+	refreshed, err := RefreshToken(t.Context(), storedToken("old", tokenURL))
 	require.NoError(t, err)
 	require.Equal(t, "new", refreshed.AccessToken)
 	require.Equal(t, "rotated", refreshed.RefreshToken)
+	require.Equal(t, 1800, refreshed.ExpiresIn)
 	require.Equal(t, "oaiapp_issued", refreshed.Client.ClientID)
+	require.Equal(t, tokenURL, refreshed.Client.TokenURL)
+
+	got := <-forms
 	require.Equal(t, "refresh_token", got.Get("grant_type"))
 	require.Equal(t, "old", got.Get("refresh_token"))
+	require.Equal(t, "oaiapp_issued", got.Get("client_id"))
 	require.Empty(t, got.Get("resource"))
 }
 
-func TestRefreshTokenKeepsRefreshWhenOmitted(t *testing.T) {
-	endpointMu.Lock()
-	t.Cleanup(endpointMu.Unlock)
+func TestRefreshTokenIgnoresIDToken(t *testing.T) {
+	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"access_token":"new","expires_in":3600}`)
-	}))
-	defer srv.Close()
-
-	tok := &oauth.Token{
-		RefreshToken: "keep-me",
-		Client:       &oauth.OAuthClient{ClientID: "oaiapp_issued", TokenURL: srv.URL},
+	for name, raw := range map[string]string{
+		"malformed":         "not-a-jwt",
+		"other client":      idToken(t, signInClaims("oaiapp_other", "")),
+		"expired":           idToken(t, map[string]any{"iss": issuer, "aud": "oaiapp_issued", "exp": 1}),
+		"untrusted issuer":  idToken(t, map[string]any{"iss": "https://evil.example", "aud": "oaiapp_issued"}),
+		"not yet valid nbf": idToken(t, map[string]any{"iss": issuer, "nbf": time.Now().Add(time.Hour).Unix()}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tokenURL, _ := tokenStub(t, func(url.Values) (int, string) {
+				return http.StatusOK, tokenJSON(t, map[string]any{
+					"access_token": "new", "refresh_token": "rotated", "id_token": raw, "expires_in": 3600,
+				})
+			})
+			refreshed, err := RefreshToken(t.Context(), storedToken("old", tokenURL))
+			require.NoError(t, err)
+			require.Equal(t, "rotated", refreshed.RefreshToken)
+		})
 	}
-	refreshed, err := RefreshToken(t.Context(), tok)
+}
+
+func TestRefreshTokenKeepsRefreshWhenOmitted(t *testing.T) {
+	t.Parallel()
+
+	tokenURL, _ := tokenStub(t, func(url.Values) (int, string) {
+		return http.StatusOK, `{"access_token":"new"}`
+	})
+
+	refreshed, err := RefreshToken(t.Context(), storedToken("keep-me", tokenURL))
 	require.NoError(t, err)
 	require.Equal(t, "keep-me", refreshed.RefreshToken)
+	require.Equal(t, defaultAccessTokenTTL, refreshed.ExpiresIn)
+	require.False(t, refreshed.IsExpired())
 }
 
-func TestRefreshTokenRejectsDynamicClient(t *testing.T) {
+func TestRefreshTokenSurfacesServerError(t *testing.T) {
 	t.Parallel()
 
-	tok := &oauth.Token{
-		RefreshToken: "r",
-		Client:       &oauth.OAuthClient{ClientID: DynamicClientID},
-	}
-	_, err := RefreshToken(t.Context(), tok)
-	require.ErrorContains(t, err, "issued client ID")
-}
-
-func TestLoginSessionWaitRejectsStateMismatch(t *testing.T) {
-	t.Parallel()
-
-	session, err := newLoginSession(t.Context(), "urn:uuid:host", DynamicClientID)
-	require.NoError(t, err)
-
-	redirectURI := mustQuery(t, session.AuthURL).Get("redirect_uri")
-	errCh := make(chan error, 1)
-	go func() {
-		_, waitErr := session.Wait(t.Context())
-		errCh <- waitErr
-	}()
-
-	require.Eventually(t, func() bool {
-		resp, getErr := http.Get(redirectURI + "?code=abc&state=WRONG&client_id=oaiapp_x")
-		if getErr != nil {
-			return false
-		}
-		_ = resp.Body.Close()
-		return true
-	}, 2e9, 2e7)
-
-	require.ErrorContains(t, <-errCh, "state mismatch")
-}
-
-func TestLoginSessionWaitExchangesIssuedClient(t *testing.T) {
-	var gotClientID string
-	var idToken string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
-		gotClientID = r.Form.Get("client_id")
-		fmt.Fprintf(w, `{"access_token":"acc","refresh_token":"ref","id_token":%q,"expires_in":3600,"scope":"chatgpt.tokens.use.direct"}`, idToken)
-	}))
-	defer srv.Close()
-
-	orig := tokenEndpoint
-	tokenEndpoint = srv.URL
-	t.Cleanup(func() { tokenEndpoint = orig })
-
-	session, err := newLoginSession(t.Context(), "urn:uuid:host", DynamicClientID)
-	require.NoError(t, err)
-	idToken = serveJWKS(t, map[string]any{
-		"iss": Issuer, "sub": "user", "aud": "oaiapp_fresh", "nonce": session.nonce,
-		"exp": time.Now().Add(time.Hour).Unix(),
+	tokenURL, _ := tokenStub(t, func(url.Values) (int, string) {
+		return http.StatusBadRequest, `{"error":"invalid_grant","error_description":"refresh token already used"}`
 	})
-	redirectURI := mustQuery(t, session.AuthURL).Get("redirect_uri")
-	state := mustQuery(t, session.AuthURL).Get("state")
 
-	type result struct {
-		token *oauth.Token
-		err   error
+	_, err := RefreshToken(t.Context(), storedToken("spent", tokenURL))
+	require.ErrorContains(t, err, "invalid_grant")
+	var retrieveErr *oauth2.RetrieveError
+	require.True(t, errors.As(err, &retrieveErr))
+	require.Equal(t, "invalid_grant", retrieveErr.ErrorCode)
+}
+
+func TestRefreshTokenRejectsMissingPlanScope(t *testing.T) {
+	t.Parallel()
+
+	tokenURL, _ := tokenStub(t, func(url.Values) (int, string) {
+		return http.StatusOK, `{"access_token":"new","scope":"openid email"}`
+	})
+
+	_, err := RefreshToken(t.Context(), storedToken("old", tokenURL))
+	require.ErrorContains(t, err, planScope)
+}
+
+func TestRefreshTokenRequiresIssuedClient(t *testing.T) {
+	t.Parallel()
+
+	for name, token := range map[string]*oauth.Token{
+		"nil token":        nil,
+		"no refresh token": {Client: &oauth.OAuthClient{ClientID: "oaiapp_issued"}},
+		"no client":        {RefreshToken: "r"},
+		"dynamic client":   {RefreshToken: "r", Client: &oauth.OAuthClient{ClientID: dynamicClientID}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := RefreshToken(t.Context(), token)
+			require.Error(t, err)
+		})
 	}
-	ch := make(chan result, 1)
-	go func() {
-		token, waitErr := session.Wait(t.Context())
-		ch <- result{token, waitErr}
-	}()
+}
 
-	require.Eventually(t, func() bool {
-		resp, getErr := http.Get(redirectURI + "?code=the-code&state=" + url.QueryEscape(state) + "&client_id=oaiapp_fresh")
-		if getErr != nil {
-			return false
-		}
-		_ = resp.Body.Close()
-		return true
-	}, 2e9, 2e7)
+func TestLoginSessionWait(t *testing.T) {
+	t.Parallel()
 
-	got := <-ch
+	session, err := StartLogin(t.Context(), "urn:uuid:host", "")
+	require.NoError(t, err)
+	tokenURL, forms := tokenStub(t, func(url.Values) (int, string) {
+		return http.StatusOK, tokenJSON(t, map[string]any{
+			"access_token":  "acc",
+			"refresh_token": "ref",
+			"id_token":      idToken(t, signInClaims("oaiapp_fresh", session.nonce)),
+			"expires_in":    3600,
+			"scope":         planScope,
+		})
+	})
+	session.conf.Endpoint.TokenURL = tokenURL
+	wait := startWait(t, session)
+
+	status, body := redirect(t, session, url.Values{
+		"code": {"the-code"}, "state": {session.callback.State}, "client_id": {"oaiapp_fresh"},
+	})
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, body, "Authentication complete")
+
+	got := <-wait
 	require.NoError(t, got.err)
 	require.Equal(t, "acc", got.token.AccessToken)
 	require.Equal(t, "oaiapp_fresh", got.token.Client.ClientID)
-	require.Equal(t, "oaiapp_fresh", gotClientID)
+	form := <-forms
+	require.Equal(t, "oaiapp_fresh", form.Get("client_id"))
+	require.Equal(t, session.verifier, form.Get("code_verifier"))
+}
+
+func TestLoginSessionWaitRejects(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		clientID string
+		reply    func(s *LoginSession) (int, string)
+		query    func(s *LoginSession) url.Values
+		wantErr  string
+	}{
+		{
+			name:    "registration without issued client",
+			query:   func(s *LoginSession) url.Values { return url.Values{"code": {"c"}, "state": {s.callback.State}} },
+			wantErr: "issued client ID",
+		},
+		{
+			name:     "callback rebinds the client",
+			clientID: "oaiapp_issued",
+			query: func(s *LoginSession) url.Values {
+				return url.Values{"code": {"c"}, "state": {s.callback.State}, "client_id": {"oaiapp_other"}}
+			},
+			wantErr: "does not match",
+		},
+		{
+			name:     "exchange refused",
+			clientID: "oaiapp_issued",
+			reply: func(*LoginSession) (int, string) {
+				return http.StatusBadRequest, `{"error":"invalid_grant"}`
+			},
+			query:   func(s *LoginSession) url.Values { return url.Values{"code": {"c"}, "state": {s.callback.State}} },
+			wantErr: "invalid_grant",
+		},
+		{
+			name:     "plan usage not granted",
+			clientID: "oaiapp_issued",
+			reply: func(s *LoginSession) (int, string) {
+				return http.StatusOK, tokenJSON(t, map[string]any{
+					"access_token": "acc",
+					"id_token":     idToken(t, signInClaims("oaiapp_issued", s.nonce)),
+					"scope":        "openid",
+				})
+			},
+			query:   func(s *LoginSession) url.Values { return url.Values{"code": {"c"}, "state": {s.callback.State}} },
+			wantErr: planScope,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			session, err := StartLogin(t.Context(), "urn:uuid:host", tt.clientID)
+			require.NoError(t, err)
+			if tt.reply != nil {
+				session.conf.Endpoint.TokenURL, _ = tokenStub(t, func(url.Values) (int, string) {
+					return tt.reply(session)
+				})
+			}
+			wait := startWait(t, session)
+
+			status, body := redirect(t, session, tt.query(session))
+			require.Equal(t, http.StatusBadRequest, status)
+			require.Contains(t, body, "Authentication failed")
+			require.ErrorContains(t, (<-wait).err, tt.wantErr)
+		})
+	}
 }
 
 func TestIssuedClientID(t *testing.T) {
 	t.Parallel()
 
-	id, err := issuedClientID(DynamicClientID, "oaiapp_new")
+	id, err := issuedClientID(dynamicClientID, "oaiapp_new")
 	require.NoError(t, err)
 	require.Equal(t, "oaiapp_new", id)
 
-	_, err = issuedClientID(DynamicClientID, "")
+	_, err = issuedClientID(dynamicClientID, "")
 	require.ErrorContains(t, err, "issued client ID")
 
-	_, err = issuedClientID(DynamicClientID, DynamicClientID)
+	_, err = issuedClientID(dynamicClientID, dynamicClientID)
 	require.Error(t, err)
 
 	id, err = issuedClientID("oaiapp_kept", "")
@@ -290,9 +379,75 @@ func TestIssuedClientID(t *testing.T) {
 func TestScopeGranted(t *testing.T) {
 	t.Parallel()
 
-	require.True(t, scopeGranted("", PlanScope))
-	require.True(t, scopeGranted("openid "+PlanScope+" email", PlanScope))
-	require.False(t, scopeGranted("openid email", PlanScope))
+	require.True(t, scopeGranted("", planScope))
+	require.True(t, scopeGranted("openid "+planScope+" email", planScope))
+	require.False(t, scopeGranted("openid email", planScope))
+	require.False(t, scopeGranted(planScope+".extra", planScope))
+}
+
+func tokenStub(t *testing.T, respond func(url.Values) (int, string)) (string, <-chan url.Values) {
+	t.Helper()
+	forms := make(chan url.Values, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		forms <- r.PostForm
+		status, body := respond(r.PostForm)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, forms
+}
+
+func tokenJSON(t *testing.T, fields map[string]any) string {
+	t.Helper()
+	body, err := json.Marshal(fields)
+	require.NoError(t, err)
+	return string(body)
+}
+
+func signInClaims(clientID, nonce string) map[string]any {
+	return map[string]any{
+		"iss": issuer, "sub": "user", "aud": clientID, "nonce": nonce,
+		"exp": time.Now().Add(time.Hour).Unix(),
+	}
+}
+
+func storedToken(refreshToken, tokenURL string) *oauth.Token {
+	return &oauth.Token{
+		AccessToken:  "old-access",
+		RefreshToken: refreshToken,
+		Client:       &oauth.OAuthClient{ClientID: "oaiapp_issued", TokenURL: tokenURL},
+	}
+}
+
+type waitResult struct {
+	token *oauth.Token
+	err   error
+}
+
+func startWait(t *testing.T, session *LoginSession) <-chan waitResult {
+	t.Helper()
+	ch := make(chan waitResult, 1)
+	go func() {
+		token, err := session.Wait(t.Context())
+		ch <- waitResult{token, err}
+	}()
+	return ch
+}
+
+func redirect(t *testing.T, session *LoginSession, q url.Values) (int, string) {
+	t.Helper()
+	resp, err := http.Get(session.callback.RedirectURI + "?" + q.Encode())
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(body)
 }
 
 func mustQuery(t *testing.T, raw string) url.Values {

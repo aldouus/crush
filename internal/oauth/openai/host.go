@@ -8,38 +8,29 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/taigrr/crush/internal/home"
 )
 
 const (
 	hostFileName = "chatgpt-host.json"
-	// RFC 9278 puts the hash algorithm between the URN and the digest.
-	// OpenAI rejects a thumbprint URI that omits it.
+	// OpenAI rejects a thumbprint URI without the RFC 9278 hash name.
 	thumbprintURNPrefix = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:"
+	p256CoordLen        = 32
 )
 
-// hostFile is the persisted key pair behind this installation's
-// ext_agent_host_id. Only the public coordinates travel; the private
-// scalar never leaves the machine. OpenAI does not check possession of
-// it today, but the thumbprint is defined over the public key, so the
-// key has to exist to be stable.
 type hostFile struct {
 	D string `json:"d"`
 	X string `json:"x"`
 	Y string `json:"y"`
 }
 
-// HostID returns this installation's stable ext_agent_host_id, creating
-// and persisting one on first use.
-//
-// OpenAI prefers a JWK thumbprint URI (RFC 7638, carried in the URN
-// form of RFC 9278) derived from a key pair that lives with the host,
-// and requires the same value on every sign-in. A fresh ID per launch
-// looks like account rotation.
+// HostID returns this installation's ext_agent_host_id: the JWK
+// thumbprint (RFC 7638) of a key pair created on first use. OpenAI
+// requires the same value on every sign-in.
 func HostID() (string, error) {
 	path, err := hostPath()
 	if err != nil {
@@ -55,10 +46,19 @@ func HostID() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("openai: generate host key: %w", err)
 	}
+	d, err := key.Bytes()
+	if err != nil {
+		return "", fmt.Errorf("openai: encode host key: %w", err)
+	}
+	// Uncompressed point: 0x04 || X || Y.
+	point, err := key.PublicKey.Bytes()
+	if err != nil {
+		return "", fmt.Errorf("openai: encode host key: %w", err)
+	}
 	stored := hostFile{
-		D: base64.RawURLEncoding.EncodeToString(key.D.Bytes()),
-		X: coord(key.X),
-		Y: coord(key.Y),
+		D: base64.RawURLEncoding.EncodeToString(d),
+		X: base64.RawURLEncoding.EncodeToString(point[1 : 1+p256CoordLen]),
+		Y: base64.RawURLEncoding.EncodeToString(point[1+p256CoordLen:]),
 	}
 	encoded, err := json.Marshal(stored)
 	if err != nil {
@@ -70,12 +70,9 @@ func HostID() (string, error) {
 	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		return "", fmt.Errorf("openai: save host key: %w", err)
 	}
-	id, _ := thumbprintFrom(encoded)
-	return id, nil
+	return jwkThumbprint(stored.X, stored.Y), nil
 }
 
-// hostPath is the key file, next to the global config rather than the
-// data file: it is an installation identity, not session data.
 func hostPath() (string, error) {
 	dir := home.Config()
 	if dir == "" {
@@ -84,38 +81,29 @@ func hostPath() (string, error) {
 	return filepath.Join(dir, "crush", hostFileName), nil
 }
 
-// thumbprintFrom rebuilds the host ID from a stored key file. A file
-// that does not decode, or whose point is not on the curve, reports
-// ok=false so the caller regenerates it.
+// thumbprintFrom reports ok=false for a key file that does not hold a
+// valid P-256 point, so the caller regenerates it.
 func thumbprintFrom(data []byte) (string, bool) {
 	var stored hostFile
-	if err := json.Unmarshal(data, &stored); err != nil || stored.X == "" || stored.Y == "" {
+	if err := json.Unmarshal(data, &stored); err != nil {
 		return "", false
 	}
 	x, errX := base64.RawURLEncoding.DecodeString(stored.X)
 	y, errY := base64.RawURLEncoding.DecodeString(stored.Y)
-	if errX != nil || errY != nil {
+	if errX != nil || errY != nil || len(x) != p256CoordLen || len(y) != p256CoordLen {
 		return "", false
 	}
-	curve := elliptic.P256()
-	if !curve.IsOnCurve(new(big.Int).SetBytes(x), new(big.Int).SetBytes(y)) {
+	point := slices.Concat([]byte{4}, x, y)
+	if _, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point); err != nil {
 		return "", false
 	}
-	return jwkThumbprint("P-256", stored.X, stored.Y), true
+	return jwkThumbprint(stored.X, stored.Y), true
 }
 
-// jwkThumbprint is the RFC 7638 thumbprint of an EC key: base64url
-// SHA-256 of the required members in lexicographic order, with no
-// whitespace, wrapped in the RFC 9278 URI OpenAI requires.
-func jwkThumbprint(crv, x, y string) string {
-	canonical := fmt.Sprintf(`{"crv":%q,"kty":"EC","x":%q,"y":%q}`, crv, x, y)
+// jwkThumbprint hashes the required JWK members in lexicographic order
+// with no whitespace, as RFC 7638 specifies.
+func jwkThumbprint(x, y string) string {
+	canonical := fmt.Sprintf(`{"crv":"P-256","kty":"EC","x":%q,"y":%q}`, x, y)
 	sum := sha256.Sum256([]byte(canonical))
 	return thumbprintURNPrefix + base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-// coord encodes an elliptic coordinate at its fixed width. P-256
-// coordinates are 32 bytes; a shorter big.Int must be padded or the
-// thumbprint changes.
-func coord(n *big.Int) string {
-	return base64.RawURLEncoding.EncodeToString(n.FillBytes(make([]byte, 32)))
 }

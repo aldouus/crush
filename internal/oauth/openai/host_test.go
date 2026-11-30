@@ -33,7 +33,7 @@ func TestHostIDStableThumbprint(t *testing.T) {
 	var stored hostFile
 	require.NoError(t, json.Unmarshal(data, &stored))
 	require.NotEmpty(t, stored.D)
-	require.Equal(t, first, jwkThumbprint("P-256", stored.X, stored.Y))
+	require.Equal(t, first, jwkThumbprint(stored.X, stored.Y))
 }
 
 func TestJWKThumbprintKnownAnswer(t *testing.T) {
@@ -44,7 +44,7 @@ func TestJWKThumbprintKnownAnswer(t *testing.T) {
 	canonical := `{"crv":"P-256","kty":"EC","x":"abc","y":"def"}`
 	sum := sha256.Sum256([]byte(canonical))
 	want := thumbprintURNPrefix + base64.RawURLEncoding.EncodeToString(sum[:])
-	require.Equal(t, want, jwkThumbprint("P-256", "abc", "def"))
+	require.Equal(t, want, jwkThumbprint("abc", "def"))
 }
 
 func TestHostIDRegeneratesCorruptFile(t *testing.T) {
