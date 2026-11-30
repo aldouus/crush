@@ -143,14 +143,21 @@ func logoutGrok(c *client.Client, wsID string) error {
 func logoutOpenAI(c *client.Client, wsID string) error {
 	ctx := getLogoutContext()
 
-	if err := cmp.Or(
-		c.RemoveConfigField(ctx, wsID, config.ScopeGlobal, "providers.openai.api_key"),
-		c.RemoveConfigField(ctx, wsID, config.ScopeGlobal, "providers.openai.oauth"),
-	); err != nil {
+	cfg, err := c.GetConfig(ctx, wsID)
+	if err != nil {
+		return fmt.Errorf("failed to get config: %w", err)
+	}
+	if pc, ok := cfg.Providers.Get("openai"); !ok || pc.OAuthToken == nil {
+		fmt.Println(logoutPromptStyle.Render("You are not logged in to OpenAI with a ChatGPT account. A saved API key is not removed by logout."))
+		return nil
+	}
+
+	// api_key is the user's own key, not part of the sign-in.
+	if err := c.RemoveConfigField(ctx, wsID, config.ScopeGlobal, "providers.openai.oauth"); err != nil {
 		return err
 	}
 
-	fmt.Println(logoutHeaderStyle.Render("Successfully logged out of OpenAI."))
+	fmt.Println(logoutHeaderStyle.Render("Successfully logged out of your ChatGPT account."))
 	return nil
 }
 

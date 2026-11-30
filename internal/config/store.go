@@ -369,12 +369,22 @@ func (s *ConfigStore) SetProviderAPIKey(scope Scope, providerID string, apiKey a
 		if err := s.SetConfigField(scope, fmt.Sprintf("providers.%s.api_key", providerID), v); err != nil {
 			return fmt.Errorf("failed to save api key to config file: %w", err)
 		}
-		setKeyOrToken = func() { providerConfig.APIKey = v }
+		// A ChatGPT sign-in left in place would keep overriding the key.
+		signedIn := s.signedInWithChatGPT(providerID)
+		if signedIn {
+			if err := s.RemoveConfigField(ScopeGlobal, fmt.Sprintf("providers.%s.oauth", providerID)); err != nil {
+				return fmt.Errorf("failed to remove ChatGPT sign-in from config file: %w", err)
+			}
+		}
+		setKeyOrToken = func() {
+			providerConfig.APIKey = v
+			if signedIn {
+				providerConfig.OAuthToken = nil
+				providerConfig.FlatRate = false
+			}
+		}
 	case *oauth.Token:
-		if err := s.SetConfigFields(scope, map[string]any{
-			fmt.Sprintf("providers.%s.api_key", providerID): v.AccessToken,
-			fmt.Sprintf("providers.%s.oauth", providerID):   v,
-		}); err != nil {
+		if err := s.SetConfigFields(scope, oauthTokenFields(providerID, v)); err != nil {
 			return err
 		}
 		setKeyOrToken = func() {
@@ -386,7 +396,7 @@ func (s *ConfigStore) SetProviderAPIKey(scope Scope, providerID string, apiKey a
 			case string(catwalk.InferenceProviderGrok):
 				providerConfig.SetupGrok()
 			case string(catwalk.InferenceProviderOpenAI):
-				providerConfig.FlatRate = true
+				providerConfig.SetupChatGPT()
 			}
 		}
 	}
@@ -502,19 +512,37 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 	case string(catwalk.InferenceProviderGrok):
 		providerConfig.SetupGrok()
 	case string(catwalk.InferenceProviderOpenAI):
-		providerConfig.FlatRate = true
+		providerConfig.SetupChatGPT()
 	}
 
 	s.Config().Providers.Set(providerID, providerConfig)
 
-	if err := s.SetConfigFields(scope, map[string]any{
-		fmt.Sprintf("providers.%s.api_key", providerID): refreshedToken.AccessToken,
-		fmt.Sprintf("providers.%s.oauth", providerID):   refreshedToken,
-	}); err != nil {
+	if err := s.SetConfigFields(scope, oauthTokenFields(providerID, refreshedToken)); err != nil {
 		return fmt.Errorf("failed to persist refreshed token: %w", err)
 	}
 
 	return nil
+}
+
+func (s *ConfigStore) signedInWithChatGPT(providerID string) bool {
+	if providerID != string(catwalk.InferenceProviderOpenAI) {
+		return false
+	}
+	providerConfig, ok := s.Config().Providers.Get(providerID)
+	return ok && providerConfig.OAuthToken != nil
+}
+
+// oauthTokenFields mirrors the access token into api_key except for
+// OpenAI, whose api_key is the user's own key and must survive a ChatGPT
+// sign-in and its refreshes.
+func oauthTokenFields(providerID string, token *oauth.Token) map[string]any {
+	fields := map[string]any{
+		fmt.Sprintf("providers.%s.oauth", providerID): token,
+	}
+	if providerID != string(catwalk.InferenceProviderOpenAI) {
+		fields[fmt.Sprintf("providers.%s.api_key", providerID)] = token.AccessToken
+	}
+	return fields
 }
 
 // applyToken updates the in-memory provider config with the given token.
@@ -528,7 +556,7 @@ func (s *ConfigStore) applyToken(providerConfig ProviderConfig, token *oauth.Tok
 		providerConfig.SetupGrok()
 	}
 	if providerID == string(catwalk.InferenceProviderOpenAI) {
-		providerConfig.FlatRate = true
+		providerConfig.SetupChatGPT()
 	}
 	s.Config().Providers.Set(providerID, providerConfig)
 	return nil

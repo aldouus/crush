@@ -269,20 +269,18 @@ func loginOpenAI(c *client.Client, wsID string, force bool) error {
 	ctx := getLoginContext()
 
 	var issuedClientID string
-	if !force {
-		cfg, err := c.GetConfig(ctx, wsID)
-		if err == nil && cfg != nil {
-			if pc, ok := cfg.Providers.Get("openai"); ok && pc.OAuthToken != nil {
+	if cfg, err := c.GetConfig(ctx, wsID); err == nil && cfg != nil {
+		if pc, ok := cfg.Providers.Get("openai"); ok && pc.OAuthToken != nil {
+			if !force {
 				fmt.Println("You are already logged in to OpenAI with a ChatGPT account.")
 				fmt.Println("Use --force to re-authenticate.")
 				return nil
 			}
-		}
-	} else if cfg, err := c.GetConfig(ctx, wsID); err == nil && cfg != nil {
-		// Reauthorization reuses the issued client ID so OpenAI does not
-		// register a second agent for the same account.
-		if pc, ok := cfg.Providers.Get("openai"); ok && pc.OAuthToken != nil && pc.OAuthToken.Client != nil {
-			issuedClientID = pc.OAuthToken.Client.ClientID
+			// Reusing the issued client ID keeps OpenAI from registering
+			// a second agent for the same account.
+			if pc.OAuthToken.Client != nil {
+				issuedClientID = pc.OAuthToken.Client.ClientID
+			}
 		}
 	}
 
@@ -291,23 +289,17 @@ func loginOpenAI(c *client.Client, wsID string, force bool) error {
 		return err
 	}
 
-	if err := cmp.Or(
-		c.SetConfigField(ctx, wsID, config.ScopeGlobal, "providers.openai.api_key", token.AccessToken),
-		c.SetConfigField(ctx, wsID, config.ScopeGlobal, "providers.openai.oauth", token),
-	); err != nil {
+	if err := c.SetConfigField(ctx, wsID, config.ScopeGlobal, "providers.openai.oauth", token); err != nil {
 		return err
 	}
 
 	fmt.Println()
 	fmt.Println("You're now authenticated with your ChatGPT account!")
+	fmt.Println("OpenAI models now use your ChatGPT plan. A saved API key is kept and used again after `crush logout openai`.")
 	return nil
 }
 
-// openaiBrowserLogin runs the Sign in with ChatGPT authorization-code +
-// PKCE flow. issuedClientID is empty for a first registration.
 func openaiBrowserLogin(ctx context.Context, issuedClientID string) (*oauth.Token, error) {
-	// Bound the flow so an abandoned browser login does not hang the CLI
-	// indefinitely; the signal-cancellable parent context still applies.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
@@ -327,6 +319,13 @@ func openaiBrowserLogin(ctx context.Context, issuedClientID string) (*oauth.Toke
 	fmt.Println()
 	if err := browser.OpenURL(session.AuthURL); err != nil {
 		fmt.Println("Could not open the browser automatically. Open the URL above manually.")
+	}
+	if issuedClientID != "" {
+		// OpenAI never redirects for a registration the user removed,
+		// so without this hint the wait would only time out.
+		fmt.Println("Reusing Crush's existing ChatGPT registration. If the browser shows an error instead of")
+		fmt.Println("a consent screen, press Ctrl+C, run `crush logout openai`, and log in again.")
+		fmt.Println()
 	}
 	fmt.Println("Waiting for authorization...")
 

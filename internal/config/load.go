@@ -405,9 +405,9 @@ func (c *Config) applyProviderSpecificConfig(store *ConfigStore, env env.Env, re
 	case p.ID == catwalk.InferenceProviderGrok && config.OAuthToken != nil:
 		prepared.SetupGrok()
 	case p.ID == catwalk.InferenceProviderOpenAI && config.OAuthToken != nil:
-		// A ChatGPT-plan token bills against the subscription, not per
-		// token. An API key on the same provider does not take this path.
-		prepared.FlatRate = true
+		// A sign-in stores no api_key, so skip the missing-key check.
+		prepared.SetupChatGPT()
+		return false
 	}
 
 	switch p.ID {
