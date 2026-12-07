@@ -95,6 +95,12 @@ func (t *baseToolMessageItem) Expanded() bool {
 	return t.expandedContent
 }
 
+// toolExpanded is asserted by GapBefore instead of *baseToolMessageItem
+// so Agent/Review/AgenticFetch (which embed that type) still match.
+type toolExpanded interface {
+	Expanded() bool
+}
+
 // SpinningState contains the state passed to SpinningFunc for custom spinning logic.
 type SpinningState struct {
 	ToolCall message.ToolCall
@@ -574,7 +580,7 @@ func (t *baseToolMessageItem) GapBefore(prev list.Item) (int, bool) {
 	if !t.sty.Minimal {
 		return 0, false
 	}
-	if tool, ok := prev.(*baseToolMessageItem); ok && tool.Expanded() {
+	if tool, ok := prev.(toolExpanded); ok && tool.Expanded() {
 		return 1, true
 	}
 	return 0, true

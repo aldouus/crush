@@ -335,12 +335,18 @@ func (a *AssistantMessageItem) renderMessageContent(width int) (string, int) {
 	thinking := strings.TrimSpace(a.message.ReasoningContent().Thinking)
 	content := strings.TrimSpace(a.message.Content().Text)
 
-	if thinking != "" && !a.sty.Minimal {
-		messageParts = append(messageParts, a.cachedThinking(width))
+	if thinking != "" {
+		if !a.sty.Minimal || a.thinkingViewMode != thinkingCollapsed {
+			messageParts = append(messageParts, a.cachedThinking(width))
+		} else {
+			affordance := a.minimalThinkingAffordance()
+			a.thinkingBoxHeight = lipgloss.Height(affordance)
+			messageParts = append(messageParts, affordance)
+		}
 	}
 
 	if content != "" {
-		if thinking != "" && !a.sty.Minimal {
+		if thinking != "" && (!a.sty.Minimal || a.thinkingViewMode != thinkingCollapsed) {
 			messageParts = append(messageParts, "")
 		}
 		messageParts = append(messageParts, a.cachedContent(width))
@@ -446,6 +452,18 @@ func (a *AssistantMessageItem) cachedError(width int) string {
 	out := a.renderError(width)
 	a.errorSec.store(width, srcHash, extra, out, 0)
 	return out
+}
+
+// minimalThinkingAffordance is the one-line collapsed stand-in for
+// thinking in minimal mode. Expand (ToggleExpanded) then shows the
+// same thinking render the non-minimal path uses.
+func (a *AssistantMessageItem) minimalThinkingAffordance() string {
+	duration := a.message.ThinkingDuration()
+	if duration.String() != "0s" && (!a.message.IsThinking() || len(a.message.ToolCalls()) > 0) {
+		return a.sty.Messages.ThinkingFooterTitle.Render("Thought for ") +
+			a.sty.Messages.ThinkingFooterDuration.Render(duration.String())
+	}
+	return a.sty.Messages.ThinkingFooterTitle.Render("Thought")
 }
 
 // renderThinking renders the thinking/reasoning content with footer.

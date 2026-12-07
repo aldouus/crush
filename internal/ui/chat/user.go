@@ -106,6 +106,14 @@ func (m *UserMessageItem) RawRender(width int) string {
 			} else {
 				content = joinToolParts(header, m.renderUserText(swarmBody(m.message), cappedWidth))
 			}
+			if len(m.message.BinaryContent()) > 0 {
+				attachmentsStr := m.renderAttachments(cappedWidth)
+				if content == "" {
+					content = attachmentsStr
+				} else {
+					content = strings.Join([]string{content, "", attachmentsStr}, "\n")
+				}
+			}
 			height = lipgloss.Height(content)
 			m.setCachedRender(content, cappedWidth, height)
 			return m.renderHighlighted(content, cappedWidth, height)
@@ -215,7 +223,7 @@ func (m *UserMessageItem) GapBefore(prev list.Item) (int, bool) {
 	if !m.sty.Minimal || !m.message.IsSwarmMessage() {
 		return 0, false
 	}
-	if tool, ok := prev.(*baseToolMessageItem); ok && tool.Expanded() {
+	if tool, ok := prev.(toolExpanded); ok && tool.Expanded() {
 		return 1, true
 	}
 	if _, ok := prev.(ToolMessageItem); ok {

@@ -1101,6 +1101,10 @@ func (s *Styles) WithMinimal(on bool) *Styles {
 	// gx composer: a bare rail instead of the "> " / "::: " prompt.
 	flat.Editor.PromptNormalIconFocused = s.Editor.PromptNormalIconFocused.SetString("┃ ")
 	flat.Editor.PromptNormalIconBlurred = s.Editor.PromptNormalIconBlurred.SetString("┃ ")
+	flat.Editor.PromptBangIconFocused = s.Editor.PromptBangIconFocused.SetString("$ ")
+	flat.Editor.PromptBangIconBlurred = s.Editor.PromptBangIconBlurred.SetString("$ ")
+	flat.Editor.PromptYoloIconFocused = s.Editor.PromptYoloIconFocused.SetString("! ").MarginRight(0)
+	flat.Editor.PromptYoloIconBlurred = s.Editor.PromptYoloIconBlurred.SetString("! ").MarginRight(0)
 	flat.Editor.PromptNormalFocused = s.Editor.PromptNormalFocused.SetString("┃ ")
 	flat.Editor.PromptNormalBlurred = s.Editor.PromptNormalBlurred.SetString("┃ ")
 	return &flat
