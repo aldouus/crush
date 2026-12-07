@@ -175,7 +175,7 @@ func (m *UI) openThemeDialog() tea.Cmd {
 		return util.ReportError(err)
 	}
 
-	original := *m.com.Styles
+	original := *m.themeSource()
 	m.themePreviewOriginal = &original
 	m.dialog.OpenDialog(themeDialog)
 	return nil

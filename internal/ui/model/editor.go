@@ -64,7 +64,7 @@ func (m *UI) openEditor(value string) tea.Cmd {
 func (m *UI) setEditorPrompt(yolo bool) {
 	m.yoloMode = yolo
 	if m.minimalMode {
-		m.textarea.SetPromptFunc(2, m.normalPromptFunc)
+		m.textarea.SetPromptFunc(2, m.minimalPromptFunc)
 		return
 	}
 	if yolo {
@@ -95,6 +95,19 @@ func (m *UI) normalPromptFunc(info textarea.PromptInfo) string {
 		return t.Editor.PromptNormalFocused.Render()
 	}
 	return t.Editor.PromptNormalBlurred.Render()
+}
+
+// minimalPromptFunc is the two-cell rail. Bang and yolo keep their own
+// glyphs so a "!" prefix and yolo mode stay visible at the same width.
+func (m *UI) minimalPromptFunc(info textarea.PromptInfo) string {
+	t := m.com.Styles
+	if info.LineNumber == 0 && m.yoloMode {
+		if info.Focused {
+			return t.Editor.PromptYoloIconFocused.Render()
+		}
+		return t.Editor.PromptYoloIconBlurred.Render()
+	}
+	return m.normalPromptFunc(info)
 }
 
 // yoloPromptFunc returns the yolo mode editor prompt style with warning icon

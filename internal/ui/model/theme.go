@@ -15,6 +15,16 @@ func (m *UI) cacheSidebarLogo(width int) {
 	m.sidebarLogo = renderLogo(m.com.Styles, m.sidebarLogoLabel, true, m.com.IsHyper(), width)
 }
 
+// themeSource is the theme the picker must restore. In minimal mode
+// com.Styles is a flattened copy, so a snapshot of it would bake that
+// flattening into the theme on cancel.
+func (m *UI) themeSource() *styles.Styles {
+	if m.baseStyles != nil {
+		return m.baseStyles
+	}
+	return m.com.Styles
+}
+
 // applyTheme replaces the active styles with the given theme, drops the
 // shared markdown renderer cache, and refreshes every component that
 // caches style data.
