@@ -282,3 +282,33 @@ func TestGenerateLayout_MinimalModeUsesFullScreen(t *testing.T) {
 		t.Fatalf("expected minimal chat to be taller: minimal %d, normal %d", minimalLayout.main.Dy(), normalLayout.main.Dy())
 	}
 }
+
+func TestGenerateLayout_MinimalModeIgnoresFullHelpHeight(t *testing.T) {
+	t.Parallel()
+
+	const w, h = 140, 45
+
+	u := newTestUI()
+	u.com.Workspace = &testWorkspace{}
+	u.isCompact = true
+	u.minimalMode = true
+	u.status.ToggleHelp()
+	if !u.status.ShowingAll() {
+		t.Fatal("expected full help to be toggled on")
+	}
+
+	layout := u.generateLayout(w, h)
+	if got := layout.status.Dy(); got != 1 {
+		t.Fatalf("expected minimal status band height 1 with full help on, got %d", got)
+	}
+
+	// Non-minimal still expands for full help.
+	normal := newTestUI()
+	normal.com.Workspace = &testWorkspace{}
+	normal.isCompact = true
+	normal.status.ToggleHelp()
+	normalLayout := normal.generateLayout(w, h)
+	if normalLayout.status.Dy() <= 1 {
+		t.Fatalf("expected non-minimal full help to reserve more than 1 row, got %d", normalLayout.status.Dy())
+	}
+}
