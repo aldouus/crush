@@ -168,6 +168,9 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 
 	header := toolHeader(sty, opts.Status, "Agent", cappedWidth, opts.Compact)
 	if opts.Compact {
+		if n := len(r.agent.nestedTools); n > 0 {
+			return header + sty.Tool.ParamMain.Render(" · "+reviewCallCount(n))
+		}
 		return header
 	}
 
@@ -337,6 +340,9 @@ func (r *AgenticFetchToolRenderContext) RenderTool(sty *styles.Styles, width int
 
 	header := toolHeader(sty, opts.Status, "Agentic Fetch", cappedWidth, opts.Compact, toolParams...)
 	if opts.Compact {
+		if n := len(r.fetch.nestedTools); n > 0 {
+			return header + sty.Tool.ParamMain.Render(" · "+reviewCallCount(n))
+		}
 		return header
 	}
 
@@ -689,17 +695,18 @@ func (r *ReviewToolRenderContext) RenderTool(sty *styles.Styles, width int, opts
 	label = strings.ReplaceAll(label, "\n", " ")
 	labelText := sty.Tool.AgentPrompt.Width(remainingWidth).Render(label)
 
+	target := lipgloss.JoinHorizontal(lipgloss.Left, taskTag, " ", labelText)
 	if !sty.Minimal {
 		header = lipgloss.JoinVertical(
 			lipgloss.Left,
 			header,
 			"",
-			lipgloss.JoinHorizontal(lipgloss.Left, taskTag, " ", labelText),
+			target,
 		)
 	}
 
 	if sty.Minimal {
-		return r.renderMinimal(sty, cappedWidth, opts, header)
+		return r.renderMinimal(sty, cappedWidth, opts, header, target)
 	}
 
 	// One sub-tree per reviewer group, so N reviewers render as N
@@ -734,18 +741,21 @@ func (r *ReviewToolRenderContext) RenderTool(sty *styles.Styles, width int, opts
 	return result
 }
 
-func (r *ReviewToolRenderContext) renderMinimal(sty *styles.Styles, width int, opts *ToolRenderOpts, header string) string {
+func (r *ReviewToolRenderContext) renderMinimal(sty *styles.Styles, width int, opts *ToolRenderOpts, header, target string) string {
 	total := 0
 	for _, group := range r.review.groups {
 		total += len(group)
 	}
-	title := strings.TrimRight(strings.Replace(header, "●", toolIcon(sty, opts.Status), 1), " ")
+	title := strings.TrimRight(header, " ")
 	if total > 0 {
 		title += sty.Tool.ParamMain.Render(" · " + reviewCallCount(total))
 	}
 
 	var b strings.Builder
 	b.WriteString(title)
+	if opts.ExpandedContent && target != "" {
+		fmt.Fprintf(&b, "\n%s", target)
+	}
 	const pad = "  "
 	for i, group := range r.review.groups {
 		branch := "├"

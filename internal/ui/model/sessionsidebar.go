@@ -762,7 +762,7 @@ func (s *SessionsSidebar) rebuildGroupedRows() {
 		}
 		// Blank lines separate visible workspace groups. Counting emitted
 		// groups avoids a leading spacer when earlier workspaces are empty or
-		// filtered out. Minimal mode drops the blank rows.
+		// filtered out.
 		if emittedGroups > 0 {
 			s.rows = append(s.rows, sidebarRow{kind: sidebarRowSpacer, wsIdx: wi})
 		}
@@ -820,7 +820,9 @@ func (s *SessionsSidebar) computeCaps() []int {
 	for i := range s.overviews {
 		_, c := s.filteredIdxs(q, i, 0)
 		counts[i] = c
-		if c == 0 && s.hiddenSessions(i) == 0 {
+		// Match rebuildGroupedRows: no filtered loaded rows means the
+		// workspace is not drawn, even when hiddenSessions > 0.
+		if c == 0 {
 			continue
 		}
 		nonEmpty++
@@ -1675,7 +1677,7 @@ func (s *SessionsSidebar) renderSessionRow(t *styles.Styles, sess proto.SessionO
 		statusStyle = t.Resource.OnlineIcon
 	}
 	marker := " "
-	if !s.minimal && (pending || sess.IsBusy || sess.Scheduled || sess.Unread) {
+	if pending || sess.IsBusy || sess.Scheduled || sess.Unread {
 		marker = statusStyle.String()
 	}
 	if marked {
@@ -1710,10 +1712,10 @@ func (s *SessionsSidebar) renderSessionRow(t *styles.Styles, sess proto.SessionO
 	}
 
 	// Build the fixed-width prefix: bar + space + active + marker + square + space.
-	// Each glyph is a single cell.
+	// Each glyph is a single cell. Minimal keeps only the status glyph and square.
 	prefixRaw := bar + " " + active + marker + squareCell + " "
 	if s.minimal {
-		prefixRaw = squareCell + " "
+		prefixRaw = marker + squareCell + " "
 	}
 	prefixWidth := ansi.StringWidth(prefixRaw)
 
@@ -1752,7 +1754,7 @@ func (s *SessionsSidebar) renderSessionRow(t *styles.Styles, sess proto.SessionO
 	}
 	styledPrefix := t.Resource.AdditionalText.Render(bar+" "+active) + marker + squareCell + " "
 	if s.minimal {
-		styledPrefix = squareCell + " "
+		styledPrefix = marker + squareCell + " "
 	}
 	styledFav := ""
 	if favRaw != "" {

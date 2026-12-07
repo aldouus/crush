@@ -87,6 +87,22 @@ func TestSidebar_ScheduledCountsAndDot(t *testing.T) {
 		require.Contains(t, busy, sty.Resource.BusyIcon.String())
 		require.NotContains(t, busy, sty.Resource.ScheduledIcon.String())
 	})
+
+	t.Run("minimaldot", func(t *testing.T) {
+		t.Parallel()
+		ms := newTestSidebar(t)
+		ms.SetMinimal(true)
+		sty := ms.com.Styles
+		sched := ms.renderSessionRow(sty, proto.SessionOverview{ID: "x", Title: "x", Scheduled: true, Unread: true}, 30, false, false, false, "", nil)
+		require.Contains(t, sched, sty.Resource.ScheduledIcon.String())
+		busy := ms.renderSessionRow(sty, proto.SessionOverview{ID: "y", Title: "y", Scheduled: true, IsBusy: true}, 30, false, false, false, "", nil)
+		require.Contains(t, busy, sty.Resource.BusyIcon.String())
+		require.NotContains(t, busy, sty.Resource.ScheduledIcon.String())
+		plain := ms.renderSessionRow(sty, proto.SessionOverview{ID: "z", Title: "z"}, 30, false, false, false, "", nil)
+		require.NotContains(t, plain, sty.Resource.ScheduledIcon.String())
+		require.NotContains(t, plain, sty.Resource.BusyIcon.String())
+		require.NotContains(t, plain, sty.Resource.OnlineIcon.String())
+	})
 }
 
 func TestSessionReadyExcludesScheduled(t *testing.T) {

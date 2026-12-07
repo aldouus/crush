@@ -204,8 +204,10 @@ func (m *UI) generateLayout(w, h int) uiLayout {
 	// The header height
 	const landingHeaderHeight = 4
 
+	// Minimal mode always draws a single status line (see draw.go), so
+	// never reserve the multi-row full-help band while it is on.
 	var helpKeyMap help.KeyMap = m
-	if m.status != nil && m.status.ShowingAll() {
+	if !m.minimalMode && m.status != nil && m.status.ShowingAll() {
 		for _, row := range helpKeyMap.FullHelp() {
 			helpHeight = max(helpHeight, len(row))
 		}

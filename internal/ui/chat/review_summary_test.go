@@ -81,6 +81,8 @@ func TestMinimalReviewExpandedKeepsRootRail(t *testing.T) {
 	item.ToggleExpanded()
 
 	plain := stripANSI(item.Render(80))
+	require.Contains(t, plain, "Adversarial")
+	require.Contains(t, plain, "git diff")
 	require.Contains(t, plain, "├ Grep two")
 	require.Contains(t, plain, "└ View list.go")
 	require.NotContains(t, plain, "/tmp/list.go")

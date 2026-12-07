@@ -206,6 +206,38 @@ func TestSidebar_EvenShareAcrossWorkspaces(t *testing.T) {
 	require.True(t, overflowRoots["/proj/b"], "workspace b should overflow")
 }
 
+// TestSidebar_CapsIgnoreHiddenOnlyWorkspace verifies a workspace with no
+// loaded sessions (only SessionCount) is skipped by computeCaps the same
+// way rebuildGroupedRows skips it, so it cannot steal budget from others.
+func TestSidebar_CapsIgnoreHiddenOnlyWorkspace(t *testing.T) {
+	t.Parallel()
+	s := newTestSidebar(t)
+	s.SetOverviews([]proto.WorkspaceOverview{
+		manySessions("/proj/a", 20),
+		{Root: "/proj/ghost", Attached: false, SessionCount: 10},
+	})
+	s.Render(30, 9, true)
+
+	for _, r := range s.rows {
+		require.NotEqual(t, "/proj/ghost", s.overviews[r.wsIdx].Root,
+			"hidden-only workspace must contribute no rows")
+	}
+	root, ok := s.SelectedOverflowWorkspace()
+	for !ok {
+		prev := s.cursor
+		s.MoveDown()
+		if s.cursor == prev {
+			break
+		}
+		root, ok = s.SelectedOverflowWorkspace()
+	}
+	require.True(t, ok, "loaded workspace should still overflow under a tight body")
+	require.Equal(t, "/proj/a", root)
+	// Caps for skipped workspaces stay at the shared floor; they are
+	// unused because rebuildGroupedRows continues when total == 0.
+	require.Equal(t, 5, s.computeCaps()[0])
+}
+
 func sortedIDs(ids []string) []string {
 	out := append([]string(nil), ids...)
 	sort.Strings(out)
