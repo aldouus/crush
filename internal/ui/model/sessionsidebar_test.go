@@ -214,9 +214,12 @@ func TestSidebar_CapsIgnoreHiddenOnlyWorkspace(t *testing.T) {
 	s := newTestSidebar(t)
 	s.SetOverviews([]proto.WorkspaceOverview{
 		manySessions("/proj/a", 20),
+		manySessions("/proj/b", 20),
 		{Root: "/proj/ghost", Attached: false, SessionCount: 10},
 	})
-	s.Render(30, 9, true)
+	// Tall enough that the per-workspace share is above the floor, so
+	// counting the ghost as non-empty would shrink the loaded caps.
+	s.Render(30, 40, true)
 
 	for _, r := range s.rows {
 		require.NotEqual(t, "/proj/ghost", s.overviews[r.wsIdx].Root,
@@ -233,9 +236,13 @@ func TestSidebar_CapsIgnoreHiddenOnlyWorkspace(t *testing.T) {
 	}
 	require.True(t, ok, "loaded workspace should still overflow under a tight body")
 	require.Equal(t, "/proj/a", root)
-	// Caps for skipped workspaces stay at the shared floor; they are
-	// unused because rebuildGroupedRows continues when total == 0.
-	require.Equal(t, 5, s.computeCaps()[0])
+	caps := s.computeCaps()
+	// Two loaded groups, one ghost. Minimal spacers = 3, so the share is
+	// (40-3)/2 = 18 and the cap is 16 before the header/overflow reserve
+	// settles at 15. Counting the ghost (nonEmpty = 3, spacers = 5) drops
+	// the cap to 9. Zero on the ghost fails the old rule either way.
+	require.Equal(t, 15, caps[0])
+	require.Equal(t, 15, caps[1])
 }
 
 func sortedIDs(ids []string) []string {

@@ -55,10 +55,15 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		isDark := msg.IsDark()
 		if isDark != m.hasDarkBackground {
 			m.hasDarkBackground = isDark
+			// Snapshot before applyConfiguredTheme. After it, com.Styles is
+			// the flattened copy while minimal mode is on, and cancelling
+			// the picker would bake that copy into the theme.
+			if _, ok := m.dialog.Dialog(dialog.ThemeID).(*dialog.Theme); ok {
+				original := *m.themeSource()
+				m.themePreviewOriginal = &original
+			}
 			m.applyConfiguredTheme()
 			if themeDialog, ok := m.dialog.Dialog(dialog.ThemeID).(*dialog.Theme); ok {
-				original := *m.com.Styles
-				m.themePreviewOriginal = &original
 				m.applyTheme(themeDialog.SetDarkBackground(isDark))
 			}
 		}
