@@ -454,6 +454,9 @@
         "default_reasoning_effort": {
           "type": "string"
         },
+        "supports_fast": {
+          "type": "boolean"
+        },
         "supports_attachments": {
           "type": "boolean"
         },
