@@ -33,7 +33,10 @@ type MoveSessionResponse struct {
 // TransferPreflightRequest asks a destination how it would receive a
 // session, without changing anything.
 type TransferPreflightRequest struct {
-	Root          string                  `json:"root"`
+	Root string `json:"root"`
+	// RootHomeRel is Root relative to the source's home (slash-separated)
+	// when it lies under it; the destination maps it under its own home.
+	RootHomeRel   string                  `json:"root_home_rel,omitempty"`
 	SessionID     string                  `json:"session_id"`
 	Git           *transfer.GitState      `json:"git,omitempty"`
 	SchemaVersion int64                   `json:"schema_version"`
@@ -43,9 +46,11 @@ type TransferPreflightRequest struct {
 
 // TransferPreflightResponse is the destination's plan.
 type TransferPreflightResponse struct {
-	Plan     transfer.Plan `json:"plan"`
-	NodeID   string        `json:"node_id,omitempty"`
-	NodeName string        `json:"node_name,omitempty"`
+	Plan transfer.Plan `json:"plan"`
+	// Root is where the destination will place the project.
+	Root     string `json:"root,omitempty"`
+	NodeID   string `json:"node_id,omitempty"`
+	NodeName string `json:"node_name,omitempty"`
 	// Have lists files the destination already holds, so the sender can
 	// skip re-sending identical ones.
 	Have []transfer.FileSig `json:"have,omitempty"`

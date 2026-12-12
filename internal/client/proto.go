@@ -203,7 +203,7 @@ func streamEvents(ctx context.Context, body io.Reader, events chan any, retryDel
 				return
 			}
 		}
-		if errors.Is(readErr, io.EOF) {
+		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
 			break
 		}
 		if readErr != nil {

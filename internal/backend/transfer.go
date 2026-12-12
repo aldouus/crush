@@ -38,6 +38,10 @@ type TransferBridge interface {
 	TransferSend(ctx context.Context, nodeID string, plan transfer.Plan, resume bool, body io.Reader) (proto.TransferImportResponse, error)
 }
 
+// transferHome returns this node's home directory for mapping moved
+// project roots. Tests replace it to fake a different machine.
+var transferHome = transfer.HomeDir
+
 // ErrNoCluster is returned when a cluster operation runs on a server that
 // is not part of a cluster.
 var ErrNoCluster = errors.New("this server is not part of a cluster")
@@ -103,8 +107,11 @@ func (b *Backend) MoveSession(ctx context.Context, req proto.MoveSessionRequest)
 			slog.Info("Snapshot cleanup before move", "session", sess.ID, "freed", freed)
 		}
 	}
+	home := transferHome()
+	homeRel := transfer.HomeRel(home, ws.Path, root)
 	preReq := proto.TransferPreflightRequest{
 		Root:          root,
+		RootHomeRel:   homeRel,
 		SessionID:     sess.ID,
 		Git:           git,
 		SchemaVersion: db.LatestSchemaVersion(),
@@ -147,9 +154,13 @@ func (b *Backend) MoveSession(ctx context.Context, req proto.MoveSessionRequest)
 		SessionID:      sess.ID,
 		Title:          sess.Title,
 		Root:           root,
+		RootHomeRel:    homeRel,
 		DataDirRel:     filepath.ToSlash(dataRel),
 		Git:            git,
 		WasBusy:        wasBusy,
+	}
+	if homeRel != "" {
+		manifest.SourceHome = home
 	}
 	if pre.Plan != transfer.PlanDBOnly {
 		manifest.InstallDirs = transfer.ExcludedPackageDirs(ctx, root, transfer.TreeOptions{DataDirRel: manifest.DataDirRel, Excludes: transfer.DefaultExcludes})
@@ -169,6 +180,7 @@ func (b *Backend) MoveSession(ctx context.Context, req proto.MoveSessionRequest)
 			},
 		}))
 	}()
+	destRoot := cmp.Or(pre.Root, root)
 	b.transfers.update(sess.ID, func(s *proto.TransferStatus) { s.TargetName = pre.NodeName })
 	res, err := tb.TransferSend(ctx, req.TargetNode, pre.Plan, req.Resume, pr)
 	_ = pr.Close()
@@ -190,11 +202,11 @@ func (b *Backend) MoveSession(ctx context.Context, req proto.MoveSessionRequest)
 		ID:          sess.ID,
 		MovedToNode: sql.NullString{String: pre.NodeName, Valid: true},
 	})
-	slog.Info("Session moved", "session", sess.ID, "to", pre.NodeName, "plan", pre.Plan)
+	slog.Info("Session moved", "session", sess.ID, "to", pre.NodeName, "plan", pre.Plan, "root", cmp.Or(res.Root, destRoot))
 	return proto.MoveSessionResponse{
 		TargetNode:     req.TargetNode,
 		TargetNodeName: pre.NodeName,
-		Root:           root,
+		Root:           cmp.Or(res.Root, destRoot),
 		SessionID:      sess.ID,
 		Plan:           pre.Plan,
 		BackupPath:     res.BackupPath,
@@ -222,6 +234,9 @@ func waitIdle(ctx context.Context, ws *Workspace, sessionID string, limit time.D
 func (b *Backend) attachedAt(root string) (*Workspace, bool) {
 	b.mu.Lock()
 	id, ok := b.pathIndex[root]
+	if !ok {
+		id, ok = b.pathIndex[pathKey(root)]
+	}
 	b.mu.Unlock()
 	if !ok {
 		return nil, false
@@ -238,7 +253,9 @@ func (b *Backend) TransferPreflight(ctx context.Context, req proto.TransferPrefl
 	if !filepath.IsAbs(req.Root) {
 		return proto.TransferPreflightResponse{}, errors.New("root must be absolute")
 	}
-	root := filepath.Clean(req.Root)
+	// The check runs here on the destination, so a home-relative root maps
+	// under this node's own home.
+	root := transfer.DestRoot(req.Root, req.RootHomeRel, transferHome())
 	steps := b.beginIncoming("preflight", req.SessionID, root)
 	defer steps.end()
 	steps.to("checking session ownership")
@@ -264,7 +281,7 @@ func (b *Backend) TransferPreflight(ctx context.Context, req proto.TransferPrefl
 			return proto.TransferPreflightResponse{}, transfer.ErrDestinationBusy
 		}
 	}
-	resp := proto.TransferPreflightResponse{Plan: plan}
+	resp := proto.TransferPreflightResponse{Plan: plan, Root: root}
 	if plan == transfer.PlanOverlay || plan == transfer.PlanBackup {
 		steps.to("indexing existing files")
 		opts := transfer.TreeOptions{DataDirRel: ".crush", Excludes: transfer.DefaultExcludes, Overlay: plan == transfer.PlanOverlay}
@@ -306,14 +323,17 @@ func (b *Backend) ImportTransfer(ctx context.Context, r io.Reader, plan transfer
 	steps := b.beginIncoming("import", "", "")
 	defer steps.end()
 	steps.to("receiving")
+	params := transfer.ImportParams{Plan: plan, Home: transferHome()}
+	params.Check = func(m transfer.Manifest) error {
+		if m.SchemaVersion != db.LatestSchemaVersion() {
+			return transfer.ErrSchemaMismatch
+		}
+		return b.checkNotOwnedHere(ctx, params.ResolveRoot(m), m.SessionID)
+	}
 	res, err := transfer.Import(ctx, r, transfer.ImportParams{
-		Plan: plan,
-		Check: func(m transfer.Manifest) error {
-			if m.SchemaVersion != db.LatestSchemaVersion() {
-				return transfer.ErrSchemaMismatch
-			}
-			return b.checkNotOwnedHere(ctx, filepath.Clean(m.Root), m.SessionID)
-		},
+		Plan:  params.Plan,
+		Home:  params.Home,
+		Check: params.Check,
 		OpenDB: func(ctx context.Context, dataDir string) (*sql.DB, func(), error) {
 			conn, err := db.Connect(ctx, dataDir, db.WithDataDirLock(true))
 			if err != nil {
@@ -327,7 +347,7 @@ func (b *Backend) ImportTransfer(ctx context.Context, r io.Reader, plan transfer
 		return proto.TransferImportResponse{}, err
 	}
 	m := res.Manifest
-	root := filepath.Clean(m.Root)
+	root := cmp.Or(res.Root, filepath.Clean(m.Root))
 	steps.to("registering " + root)
 	dataDir := filepath.Join(root, filepath.FromSlash(m.DataDirRel))
 

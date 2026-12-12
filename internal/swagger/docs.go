@@ -7074,6 +7074,10 @@ const docTemplate = `{
                 },
                 "supports_attachments": {
                     "type": "boolean"
+                },
+                "supports_fast": {
+                    "description": "SupportsFast reports that the model has a faster serving tier selectable\nper request on this same model id. Models that are fast only as a\nseparate id (a \"*-fast\" model) do not set it.",
+                    "type": "boolean"
                 }
             }
         },
@@ -7752,6 +7756,10 @@ const docTemplate = `{
                 },
                 "low_bandwidth": {
                     "description": "LowBandwidth, when true, swaps the animated spinner for a simple\n\"Generating .\", \"..\", \"...\" cycle, halves the renderer FPS, and\ndisables the session-title reveal animation. Useful over slow\nlinks or when the user wants reduced motion. Toggleable from the\ncommand palette and forced on by the CRUSH_LOW_BANDWIDTH env var.",
+                    "type": "boolean"
+                },
+                "persist_sessions_sidebar": {
+                    "description": "PersistSessionsSidebar keeps the left session navigator open after\nswitching chats. Off by default, so selecting a session still\ncloses it.",
                     "type": "boolean"
                 },
                 "sessions_sidebar_width": {

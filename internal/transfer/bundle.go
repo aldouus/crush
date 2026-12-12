@@ -8,8 +8,9 @@
 //	db/rows.jsonl        one typed row per line, parents before children
 //	tree/<relpath>       the project's working tree (when shipped)
 //
-// Paths in the tree are relative to the project root, which keeps the same
-// absolute path on every node.
+// Paths in the tree are relative to the project root. A root under the
+// source's home is placed at the same home-relative path on the receiver;
+// any other root keeps the same absolute path.
 package transfer
 
 import (
@@ -33,7 +34,7 @@ var (
 	ErrSessionOwned    = errors.New("session already exists and is active on the destination")
 	ErrDestinationBusy = errors.New("destination workspace is open; close it there or choose another conflict policy")
 	ErrReuse           = errors.New("destination file could not be reused")
-	ErrNotWritable     = errors.New("destination path cannot be created or written on that node (moves keep the exact project path)")
+	ErrNotWritable     = errors.New("destination path cannot be created or written on that node (projects outside the home folder keep the exact absolute path)")
 )
 
 // Manifest describes a bundle.
@@ -55,6 +56,14 @@ type Manifest struct {
 	// Crush data directory relative to it (usually ".crush").
 	Root       string `json:"root"`
 	DataDirRel string `json:"data_dir_rel"`
+	// RootHomeRel is Root relative to the source's home directory
+	// (slash-separated), set when Root lies under it. The receiver places
+	// the project under its own home, so moves between machines with
+	// different home paths (/Users/me, /home/me) keep working.
+	RootHomeRel string `json:"root_home_rel,omitempty"`
+	// SourceHome is the source's home directory, used to rewrite stored
+	// paths under it to the receiver's home.
+	SourceHome string `json:"source_home,omitempty"`
 
 	SchemaVersion int64 `json:"schema_version"`
 

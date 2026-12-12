@@ -205,9 +205,9 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case lspStateChangedMsg:
-		m.lspStates = msg.states
+		m.applyLSPStates(msg)
 	case mcpStateChangedMsg:
-		m.mcpStates = msg.states
+		m.applyMCPStates(msg)
 	case mcpPromptsLoadedMsg:
 		m.mcpPrompts = msg.Prompts
 		dia := m.dialog.Dialog(dialog.CommandsID)

@@ -39,28 +39,52 @@ func (m *UI) runMCPPrompt(clientID, promptID string, arguments map[string]string
 }
 
 func (m *UI) handleStateChanged() tea.Cmd {
+	m.mcpFetchSeq++
+	seq := m.mcpFetchSeq
+	ws := m.com.Workspace
 	return func() tea.Msg {
-		m.com.Workspace.UpdateAgentModel(context.Background())
-		return mcpStateChangedMsg{
-			states: m.com.Workspace.MCPGetStates(),
-		}
+		ws.UpdateAgentModel(context.Background())
+		return mcpStateChangedMsg{states: ws.MCPGetStates(), seq: seq}
 	}
 }
 
 func (m *UI) loadInitialLSPStates() tea.Cmd {
+	m.lspFetchSeq++
+	seq := m.lspFetchSeq
+	ws := m.com.Workspace
 	return func() tea.Msg {
-		return lspStateChangedMsg{
-			states: m.com.Workspace.LSPGetStates(),
-		}
+		return lspStateChangedMsg{states: ws.LSPGetStates(), seq: seq}
 	}
 }
 
 func (m *UI) loadInitialMCPStates() tea.Cmd {
+	m.mcpFetchSeq++
+	seq := m.mcpFetchSeq
+	ws := m.com.Workspace
 	return func() tea.Msg {
-		return mcpStateChangedMsg{
-			states: m.com.Workspace.MCPGetStates(),
-		}
+		return mcpStateChangedMsg{states: ws.MCPGetStates(), seq: seq}
 	}
+}
+
+// applyMCPStates replaces the MCP snapshot with msg unless it is older
+// than one already applied, or the fetch failed (nil states, e.g. while
+// the server is unreachable). Either would otherwise clobber fresh
+// state with stale state that no later event corrects.
+func (m *UI) applyMCPStates(msg mcpStateChangedMsg) {
+	if msg.states == nil || msg.seq < m.mcpAppliedSeq {
+		return
+	}
+	m.mcpAppliedSeq = msg.seq
+	m.mcpStates = msg.states
+}
+
+// applyLSPStates is the LSP counterpart of applyMCPStates.
+func (m *UI) applyLSPStates(msg lspStateChangedMsg) {
+	if msg.states == nil || msg.seq < m.lspAppliedSeq {
+		return
+	}
+	m.lspAppliedSeq = msg.seq
+	m.lspStates = msg.states
 }
 
 func (m *UI) loadInitialSkillStates() tea.Cmd {

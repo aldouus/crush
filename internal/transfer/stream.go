@@ -233,15 +233,44 @@ type ImportParams struct {
 	// OpenDB opens the destination workspace database at dataDir
 	// (creating and migrating it if needed).
 	OpenDB func(ctx context.Context, dataDir string) (*sql.DB, func(), error)
-	// Root overrides the manifest root. Nodes keep identical paths, so
-	// this is only for tests and explicit relocation.
+	// Root overrides the destination root. When empty it is derived from
+	// the manifest and Home (see [DestRoot]).
 	Root string
+	// Home is the receiver's home directory, used to map a home-relative
+	// root and to rewrite stored paths under the source's home.
+	Home string
+}
+
+// ResolveRoot is where p places the project described by m.
+func (p ImportParams) ResolveRoot(m Manifest) string {
+	if p.Root != "" {
+		return filepath.Clean(p.Root)
+	}
+	return DestRoot(m.Root, m.RootHomeRel, p.Home)
+}
+
+// pathMaps lists the stored-path rewrites for a project moved from m.Root
+// to root.
+func pathMaps(m Manifest, root, home string) []PathMap {
+	var maps []PathMap
+	src := filepath.Clean(m.Root)
+	if src != root {
+		maps = append(maps, PathMap{From: src, To: root})
+	}
+	if m.RootHomeRel != "" && m.SourceHome != "" && home != "" {
+		if sh := filepath.Clean(m.SourceHome); sh != filepath.Clean(home) {
+			maps = append(maps, PathMap{From: sh, To: filepath.Clean(home)})
+		}
+	}
+	return maps
 }
 
 // ImportResult describes an applied bundle.
 type ImportResult struct {
 	Manifest Manifest
 	Plan     Plan
+	// Root is where the project was placed on this node.
+	Root string
 	// BackupPath is where a pre-existing destination was moved, if any.
 	BackupPath string
 }
@@ -295,10 +324,9 @@ func Import(ctx context.Context, r io.Reader, p ImportParams) (ImportResult, err
 	}
 
 	res := ImportResult{Manifest: m, Plan: p.Plan}
-	root := filepath.Clean(m.Root)
-	if p.Root != "" {
-		root = filepath.Clean(p.Root)
-	}
+	root := p.ResolveRoot(m)
+	res.Root = root
+	RewriteRowPaths(rows, pathMaps(m, root, p.Home))
 	var staging string
 	if m.Tree {
 		if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {

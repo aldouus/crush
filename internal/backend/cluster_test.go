@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -142,4 +143,55 @@ func TestImportTransferDBOnlyRegistersWorkspace(t *testing.T) {
 
 	_, err = b.TransferPreflight(ctx, proto.TransferPreflightRequest{Root: dest, SessionID: "s1", SchemaVersion: 1})
 	require.ErrorIs(t, err, transfer.ErrSchemaMismatch)
+}
+
+func TestTransferMapsRootUnderDestinationHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX home paths")
+	}
+	t.Cleanup(db.ResetPool)
+	ctx := t.Context()
+	b, _ := newTestBackend(t)
+	b.registry = registry.NewWithPath(filepath.Join(t.TempDir(), "workspaces.jsonl"))
+	dstHome := t.TempDir()
+	orig := transferHome
+	transferHome = func() string { return dstHome }
+	t.Cleanup(func() { transferHome = orig })
+
+	srcData := t.TempDir()
+	conn, err := db.Connect(ctx, srcData)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Release(srcData) })
+	now := time.Now().UnixMilli()
+	srcRoot := "/Users/nobody-src/code/proj"
+	_, err = conn.Exec(`INSERT INTO sessions (id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, working_dir) VALUES ('s1','Moved',0,0,0,0,?,?,?)`, now, now, srcRoot)
+	require.NoError(t, err)
+
+	want := filepath.Join(dstHome, "code", "proj")
+	pre, err := b.TransferPreflight(ctx, proto.TransferPreflightRequest{Root: srcRoot, RootHomeRel: "code/proj", SessionID: "s1", SchemaVersion: db.LatestSchemaVersion()})
+	require.NoError(t, err)
+	require.Equal(t, want, pre.Root, "the destination maps the root under its own home")
+
+	var buf bytes.Buffer
+	require.NoError(t, transfer.Export(ctx, &buf, transfer.ExportParams{
+		DB:       conn,
+		Plan:     transfer.PlanDBOnly,
+		Manifest: transfer.Manifest{SessionID: "s1", Root: srcRoot, RootHomeRel: "code/proj", SourceHome: "/Users/nobody-src", DataDirRel: ".crush"},
+	}))
+	res, err := b.ImportTransfer(ctx, &buf, transfer.PlanDBOnly, false)
+	require.NoError(t, err)
+	require.Equal(t, want, res.Root)
+	require.NoDirExists(t, "/Users/nobody-src")
+
+	ro, err := db.OpenReadOnly(filepath.Join(want, ".crush"))
+	require.NoError(t, err)
+	defer ro.Close()
+	var wd string
+	require.NoError(t, ro.QueryRow(`SELECT working_dir FROM sessions WHERE id='s1'`).Scan(&wd))
+	require.Equal(t, want, wd)
+
+	entries, err := b.registry.List()
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, registry.CanonicalPath(want), entries[0].Root)
 }
