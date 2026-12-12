@@ -7074,6 +7074,10 @@ const docTemplate = `{
                 },
                 "supports_attachments": {
                     "type": "boolean"
+                },
+                "supports_fast": {
+                    "description": "SupportsFast reports that the model has a faster serving tier selectable\nper request on this same model id. Models that are fast only as a\nseparate id (a \"*-fast\" model) do not set it.",
+                    "type": "boolean"
                 }
             }
         },
