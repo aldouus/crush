@@ -161,6 +161,11 @@ func (s *ConfigStore) atomicWrite(scope Scope, fn func(current []byte) ([]byte, 
 	}
 	defer unlock()
 
+	return s.writeLocked(scope, fn)
+}
+
+// writeLocked requires the caller to hold the config lock for scope.
+func (s *ConfigStore) writeLocked(scope Scope, fn func([]byte) ([]byte, error)) error {
 	path, err := s.configPath(scope)
 	if err != nil {
 		return err
@@ -226,6 +231,15 @@ func (s *ConfigStore) SetConfigField(scope Scope, key string, value any) error {
 // The write is protected by an in-process mutex and a cross-process flock
 // to prevent races between concurrent writers in different processes.
 func (s *ConfigStore) SetConfigFields(scope Scope, kv map[string]any) error {
+	err := s.atomicWrite(scope, setFields(kv))
+	if err != nil {
+		return err
+	}
+	s.reloadAfterWrite()
+	return nil
+}
+
+func setFields(kv map[string]any) func([]byte) ([]byte, error) {
 	// Sort keys for deterministic output regardless of map iteration
 	// order. This also ensures consistent results when callers pass
 	// overlapping JSONPath keys (e.g. "a" and "a.b").
@@ -235,7 +249,7 @@ func (s *ConfigStore) SetConfigFields(scope Scope, kv map[string]any) error {
 	}
 	slices.Sort(keys)
 
-	err := s.atomicWrite(scope, func(data []byte) ([]byte, error) {
+	return func(data []byte) ([]byte, error) {
 		v := string(data)
 		for _, key := range keys {
 			var sErr error
@@ -245,11 +259,10 @@ func (s *ConfigStore) SetConfigFields(scope Scope, kv map[string]any) error {
 			}
 		}
 		return []byte(v), nil
-	})
-	if err != nil {
-		return err
 	}
+}
 
+func (s *ConfigStore) reloadAfterWrite() {
 	// Auto-reload to keep in-memory state fresh after config edits.
 	// We use context.Background() since this is an internal operation that
 	// shouldn't be cancelled by user context.
@@ -257,8 +270,6 @@ func (s *ConfigStore) SetConfigFields(scope Scope, kv map[string]any) error {
 		// Log warning but don't fail the write - disk is already updated.
 		slog.Warn("Config file updated but failed to reload in-memory state", "error", err)
 	}
-
-	return nil
 }
 
 // RemoveConfigField removes a key from the config file for the given scope.
@@ -278,10 +289,7 @@ func (s *ConfigStore) RemoveConfigField(scope Scope, key string) error {
 		return err
 	}
 
-	if err := s.autoReload(context.Background()); err != nil {
-		slog.Warn("Config file updated but failed to reload in-memory state", "error", err)
-	}
-
+	s.reloadAfterWrite()
 	return nil
 }
 
@@ -437,13 +445,8 @@ func (s *ConfigStore) SetProviderAPIKey(scope Scope, providerID string, apiKey a
 
 // RefreshOAuthToken refreshes the OAuth token for the given provider.
 //
-// It uses two-phase locking: the pre-check (reading the config file to
-// see if another process already refreshed) happens under the config
-// lock, then the HTTP exchange runs without any lock held, and finally
-// the result is persisted via SetConfigFields (which acquires the lock
-// internally). If the exchange fails — e.g. because another process
-// already rotated the refresh token — the disk is re-checked under lock
-// to recover the other process's token.
+// Check the saved credentials before and after the network request. Never
+// hold the config lock during the exchange or publish a stale result.
 func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, providerID string) error {
 	providerConfig, exists := s.Config().Providers.Get(providerID)
 	if !exists {
@@ -454,22 +457,17 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 		return fmt.Errorf("provider %s does not have an OAuth token", providerID)
 	}
 
-	// Phase 1: Pre-check under lock — did another process already refresh?
-	release, lockErr := s.lockConfig(scope)
-	if lockErr != nil {
-		slog.Warn("Failed to lock config for pre-check, proceeding anyway", "provider", providerID, "error", lockErr)
-	} else {
-		diskToken, err := s.loadTokenFromDisk(scope, providerID)
-		release()
-		if err != nil {
-			slog.Warn("Failed to read token from config file", "provider", providerID, "error", err)
-		} else if diskToken != nil && !diskToken.IsExpired() && diskToken.AccessToken != providerConfig.OAuthToken.AccessToken {
-			slog.Info("Using token refreshed by another session", "provider", providerID)
-			return s.applyToken(providerConfig, diskToken, providerID)
-		}
+	release, err := s.lockConfig(scope)
+	if err != nil {
+		return err
+	}
+	current, err := s.checkRefreshToken(scope, providerID, providerConfig)
+	release()
+	if err != nil || !current {
+		return err
 	}
 
-	// Phase 2: HTTP exchange — no lock held.
+	// Exchange the token without holding the config lock.
 	var refreshedToken *oauth.Token
 	var refreshErr error
 	switch providerID {
@@ -484,44 +482,50 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 	default:
 		return fmt.Errorf("OAuth refresh not supported for provider %s", providerID)
 	}
+	if err := s.finishRefresh(scope, providerID, providerConfig, refreshedToken, refreshErr); err != nil {
+		return err
+	}
+	s.reloadAfterWrite()
+	return nil
+}
+
+func (s *ConfigStore) finishRefresh(scope Scope, providerID string, providerConfig ProviderConfig, refreshedToken *oauth.Token, refreshErr error) error {
+	release, err := s.lockConfig(scope)
+	if err != nil {
+		return err
+	}
+	defer release()
+	current, err := s.checkRefreshToken(scope, providerID, providerConfig)
+	if err != nil || !current {
+		return err
+	}
 	if refreshErr != nil {
-		// Phase 3: Fallback — re-check disk under lock. The exchange may
-		// have failed because another process already rotated the refresh
-		// token.
-		if release, lockErr := s.lockConfig(scope); lockErr == nil {
-			diskToken, diskErr := s.loadTokenFromDisk(scope, providerID)
-			release()
-			if diskErr == nil &&
-				diskToken != nil &&
-				!diskToken.IsExpired() &&
-				diskToken.AccessToken != providerConfig.OAuthToken.AccessToken {
-				slog.Info("Using token refreshed by another session after exchange failure", "provider", providerID)
-				return s.applyToken(providerConfig, diskToken, providerID)
-			}
-		}
 		return fmt.Errorf("failed to refresh OAuth token for provider %s: %w", providerID, refreshErr)
 	}
-
-	slog.Info("Successfully refreshed OAuth token", "provider", providerID)
-	providerConfig.OAuthToken = refreshedToken
-	providerConfig.APIKey = refreshedToken.AccessToken
-
-	switch providerID {
-	case string(catwalk.InferenceProviderCopilot):
-		providerConfig.SetupGitHubCopilot()
-	case string(catwalk.InferenceProviderGrok):
-		providerConfig.SetupGrok()
-	case string(catwalk.InferenceProviderOpenAI):
-		providerConfig.SetupChatGPT()
-	}
-
-	s.Config().Providers.Set(providerID, providerConfig)
-
-	if err := s.SetConfigFields(scope, oauthTokenFields(providerID, refreshedToken)); err != nil {
+	if err := s.writeLocked(scope, setFields(oauthTokenFields(providerID, refreshedToken))); err != nil {
 		return fmt.Errorf("failed to persist refreshed token: %w", err)
 	}
+	return s.applyToken(providerConfig, refreshedToken, providerID)
+}
 
-	return nil
+// checkRefreshToken runs under the config lock. A newer sign-in or refresh
+// wins even if the exchange using the old credentials succeeded.
+func (s *ConfigStore) checkRefreshToken(scope Scope, id string, provider ProviderConfig) (bool, error) {
+	saved, err := s.loadTokenFromDisk(scope, id)
+	if err != nil {
+		return false, err
+	}
+	if saved == nil {
+		return false, fmt.Errorf("provider %s no longer has a saved OAuth token", id)
+	}
+	old := provider.OAuthToken
+	if saved.AccessToken == old.AccessToken && saved.RefreshToken == old.RefreshToken {
+		return true, nil
+	}
+	if saved.IsExpired() {
+		return false, fmt.Errorf("provider %s credentials changed during refresh", id)
+	}
+	return false, s.applyToken(provider, saved, id)
 }
 
 func (s *ConfigStore) signedInWithChatGPT(providerID string) bool {

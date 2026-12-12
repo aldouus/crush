@@ -278,6 +278,11 @@ func (c *Config) configureProviders(store *ConfigStore, env env.Env, resolver Va
 			}
 		}
 
+		// Do not evaluate gateway header templates for a direct sign-in.
+		if p.ID == catwalk.InferenceProviderOpenAI && config.OAuthToken != nil {
+			config.ExtraHeaders = nil
+			p.DefaultHeaders = nil
+		}
 		// Provider headers use the same error contract as MCP headers:
 		// a failing $(...) aborts the provider load with a clear
 		// message, and a header that resolves to the empty string
@@ -330,6 +335,9 @@ func (c *Config) configureProviders(store *ConfigStore, env env.Env, resolver Va
 			slog.Debug("Skipping custom provider due to disable flag", "provider", id)
 			c.Providers.Del(id)
 			continue
+		}
+		if id == string(catwalk.InferenceProviderOpenAI) && providerConfig.OAuthToken != nil {
+			providerConfig.SetupChatGPT()
 		}
 		if providerConfig.APIKey == "" {
 			slog.Warn("Provider is missing API key, this might be OK for local providers", "provider", id)

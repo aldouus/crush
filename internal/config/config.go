@@ -209,6 +209,9 @@ func (c *ProviderConfig) SetupChatGPT() {
 	c.APIKey = c.OAuthToken.AccessToken
 	c.APIKeyTemplate = c.OAuthToken.AccessToken
 	c.BaseURL = openaip.Resource
+	c.Type = catwalk.TypeOpenAI
+	// Headers configured for an API gateway may contain its credentials.
+	c.ExtraHeaders = nil
 	c.FlatRate = true
 }
 

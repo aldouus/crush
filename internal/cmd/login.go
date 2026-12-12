@@ -268,7 +268,10 @@ func loginGrok(c *client.Client, wsID string, force bool) error {
 func loginOpenAI(c *client.Client, wsID string, force bool) error {
 	ctx := getLoginContext()
 
-	signIn := chatGPTSignIn(ctx, c, wsID)
+	signIn, err := chatGPTSignIn(ctx, c, wsID)
+	if err != nil {
+		return err
+	}
 	if signIn != nil && !force {
 		fmt.Println("You are already logged in to OpenAI with a ChatGPT account.")
 		fmt.Println("Use --force to re-authenticate.")
@@ -296,13 +299,19 @@ func loginOpenAI(c *client.Client, wsID string, force bool) error {
 	return nil
 }
 
-func chatGPTSignIn(ctx context.Context, c *client.Client, wsID string) *oauth.Token {
+func chatGPTSignIn(ctx context.Context, c *client.Client, wsID string) (*oauth.Token, error) {
 	cfg, err := c.GetConfig(ctx, wsID)
-	if err != nil || cfg == nil {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ChatGPT sign-in configuration: %w", err)
+	}
+	if cfg == nil {
+		return nil, fmt.Errorf("the server returned no configuration")
+	}
+	if cfg.Providers == nil {
+		return nil, nil
 	}
 	pc, _ := cfg.Providers.Get("openai")
-	return pc.OAuthToken
+	return pc.OAuthToken, nil
 }
 
 func openaiBrowserLogin(ctx context.Context, issuedClientID string) (*oauth.Token, error) {
