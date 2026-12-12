@@ -152,6 +152,8 @@ func QuickStyle(o QuickStyleOpts) Styles {
 	genericDeleted := orColor(o.DiffRemoveText, o.Destructive)
 
 	s.Background = o.BgBase
+	s.palette = &o
+	s.Presentation = DefaultPresentation()
 
 	// Populate color fields
 	s.WorkingGradFromColor = workingGradFrom

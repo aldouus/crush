@@ -63,11 +63,12 @@ func (m *UI) openEditor(value string) tea.Cmd {
 // this function does not query the server itself.
 func (m *UI) setEditorPrompt(yolo bool) {
 	m.yoloMode = yolo
-	if yolo {
-		m.textarea.SetPromptFunc(4, m.yoloPromptFunc)
-		return
+	p := m.com.Styles.Presentation
+	prompt := m.normalPromptFunc
+	if yolo && !p.ModelStatus {
+		prompt = m.yoloPromptFunc
 	}
-	m.textarea.SetPromptFunc(4, m.normalPromptFunc)
+	m.textarea.SetPromptFunc(p.PromptWidth, prompt)
 }
 
 // normalPromptFunc returns the normal editor prompt style. On the first line

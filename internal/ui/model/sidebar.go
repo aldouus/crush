@@ -19,6 +19,23 @@ import (
 	"github.com/taigrr/crush/internal/worktree"
 )
 
+func (m *UI) resourceCounts() (lsps, mcps, skills int) {
+	for _, server := range m.com.Config().MCP.Sorted() {
+		if _, ok := m.mcpStates[server.Name]; ok {
+			mcps++
+		}
+	}
+	return len(m.lspStates), mcps, len(m.skillStatusItems())
+}
+
+func resourceSummary(t *styles.Styles, width, lsps, mcps, skills int) string {
+	row := func(label string, count int) string {
+		line := t.Resource.Heading.Render(label) + " " + t.Resource.Name.Render(fmt.Sprint(count))
+		return ansi.Truncate(line, width, "…")
+	}
+	return strings.Join([]string{row("LSPs", lsps), row("MCPs", mcps), row("Skills", skills)}, "\n")
+}
+
 // modelInfo renders the current model information including reasoning
 // settings and context usage/cost for the sidebar.
 func (m *UI) modelInfo(width int) string {
@@ -219,7 +236,7 @@ func (m *UI) drawSidebar(scr uv.Screen, area uv.Rectangle) {
 		m.cacheSidebarLogo(m.sidebarLogoWidth)
 	}
 	sidebarLogo := m.sidebarLogo
-	if height < logoHeightBreakpoint {
+	if !t.Presentation.Wordmark && height < logoHeightBreakpoint {
 		sidebarLogo = logo.SmallRender(m.com.Styles, width, logo.Opts{
 			Hyper: m.com.IsHyper(),
 		})
@@ -296,22 +313,15 @@ func (m *UI) drawSidebar(scr uv.Screen, area uv.Rectangle) {
 		filesCount++
 	}
 
-	lspsCount := len(m.lspStates)
-
-	mcpsCount := 0
-	for _, mcpCfg := range m.com.Config().MCP.Sorted() {
-		if _, ok := m.mcpStates[mcpCfg.Name]; ok {
-			mcpsCount++
-		}
+	lsps, mcps, skills := m.resourceCounts()
+	maxFiles, maxLSPs, maxMCPs, maxSkills := getDynamicHeightLimits(maxAvailableHeight, filesCount, lsps, mcps, skills)
+	var resources string
+	if t.Presentation.ResourceCounts {
+		resources = resourceSummary(t, width, lsps, mcps, skills)
+	} else {
+		resources = lipgloss.JoinVertical(lipgloss.Left, m.lspInfo(width, maxLSPs, true), "",
+			m.mcpInfo(width, maxMCPs, true), "", m.skillsInfo(width, maxSkills, true))
 	}
-
-	skillsCount := len(m.skillStatusItems())
-
-	maxFiles, maxLSPs, maxMCPs, maxSkills := getDynamicHeightLimits(maxAvailableHeight, filesCount, lspsCount, mcpsCount, skillsCount)
-
-	lspSection := m.lspInfo(width, maxLSPs, true)
-	mcpSection := m.mcpInfo(width, maxMCPs, true)
-	skillsSection := m.skillsInfo(width, maxSkills, true)
 	filesSection := m.filesInfo(sidebarFiles, m.com.Workspace.WorkingDir(), width, maxFiles, true)
 
 	// Build the full sidebar content.
@@ -320,11 +330,7 @@ func (m *UI) drawSidebar(scr uv.Screen, area uv.Rectangle) {
 		sidebarHeader,
 		filesSection,
 		"",
-		lspSection,
-		"",
-		mcpSection,
-		"",
-		skillsSection,
+		resources,
 	)
 
 	// Split into lines for virtual scrolling and update scroll bookkeeping.

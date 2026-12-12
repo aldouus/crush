@@ -70,6 +70,12 @@ definitions:
         type: boolean
       supports_attachments:
         type: boolean
+      supports_fast:
+        description: |-
+          SupportsFast reports that the model has a faster serving tier selectable
+          per request on this same model id. Models that are fast only as a
+          separate id (a "*-fast" model) do not set it.
+        type: boolean
     type: object
   catwalk.ModelOptions:
     properties:
@@ -597,6 +603,12 @@ definitions:
           disables the session-title reveal animation. Useful over slow
           links or when the user wants reduced motion. Toggleable from the
           command palette and forced on by the CRUSH_LOW_BANDWIDTH env var.
+        type: boolean
+      minimal_mode:
+        description: |-
+          MinimalMode is a visual mode, distinct from compact mode. When
+          enabled the TUI drops the outer window frame: no screen margin,
+          no top header band, and no attention outline.
         type: boolean
       persist_sessions_sidebar:
         description: |-

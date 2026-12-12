@@ -218,6 +218,9 @@ func Section(t *styles.Styles, text string, width int, info ...string) string {
 	}
 
 	text = t.Section.Title.Render(text)
+	if t.Presentation.PlainTitles {
+		return ansi.Truncate(text+infoText, width, "…")
+	}
 	if remainingWidth > 0 {
 		text = text + " " + t.Section.Line.Render(strings.Repeat(char, remainingWidth)) + infoText
 	}
@@ -227,6 +230,9 @@ func Section(t *styles.Styles, text string, width int, info ...string) string {
 // DialogTitle renders a dialog title with a decorative line filling the
 // remaining width.
 func DialogTitle(t *styles.Styles, title string, width int, fromColor, toColor color.Color) string {
+	if t.Presentation.PlainTitles {
+		return lipgloss.PlaceHorizontal(width, lipgloss.Left, ansi.Truncate(title, width, "…"))
+	}
 	char := "╱"
 	length := lipgloss.Width(title) + 1
 	remainingWidth := width - length

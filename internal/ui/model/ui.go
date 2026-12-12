@@ -58,7 +58,7 @@ const TextareaMaxHeight = 15
 const editorHeightMargin = 2
 
 // TextareaMinHeight is the minimum height of the prompt textarea.
-const TextareaMinHeight = 3
+const TextareaMinHeight = styles.DefaultEditorMinHeight
 
 // uiFocusState represents the current focus state of the UI.
 type uiFocusState uint8
@@ -507,6 +507,7 @@ type ResumeCommand struct {
 
 // New creates a new instance of the [UI] model.
 func New(com *common.Common, initialSessionID string, continueLast bool, resume ResumeCommand) *UI {
+	*com.Styles = com.Styles.WithMinimal(com.Config().Options.TUI.MinimalMode)
 	// Editor components
 	ta := textarea.New()
 	ta.SetStyles(com.Styles.Editor.Textarea)
@@ -514,7 +515,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool, resume 
 	ta.CharLimit = -1
 	ta.SetVirtualCursor(false)
 	ta.DynamicHeight = true
-	ta.MinHeight = TextareaMinHeight
+	ta.MinHeight = com.Styles.Presentation.EditorMinHeight
 	ta.MaxHeight = TextareaMaxHeight
 	ta.Focus()
 

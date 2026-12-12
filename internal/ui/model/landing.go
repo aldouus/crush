@@ -1,11 +1,15 @@
 package model
 
 import (
+	"cmp"
 	"image"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/ultraviolet/layout"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/dustin/go-humanize"
+	"github.com/taigrr/crush/internal/home"
 	"github.com/taigrr/crush/internal/ui/common"
 	"github.com/taigrr/crush/internal/ui/styles"
 	"github.com/taigrr/crush/internal/workspace"
@@ -26,6 +30,19 @@ func (m *UI) selectedLargeModel() *workspace.AgentModel {
 func (m *UI) landingView() string {
 	t := m.com.Styles
 	width := m.layout.main.Dx()
+	if t.Presentation.ResourceCounts {
+		col := min(48, width)
+		lsps, mcps, skills := m.resourceCounts()
+		block := lipgloss.JoinVertical(lipgloss.Left,
+			renderLogo(t, m.versionLabel(), true, m.com.IsHyper(), col), "",
+			ansi.Truncate(home.Short(m.com.Workspace.WorkingDir()), col, "…"), "",
+			resourceSummary(t, col, lsps, mcps, skills))
+		height := m.layout.main.Dy()
+		if recent := m.landingRecentSessions(col, height-lipgloss.Height(block)-1); recent != "" {
+			block = lipgloss.JoinVertical(lipgloss.Left, block, "", recent)
+		}
+		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, block)
+	}
 
 	// Config root (always the .crush/ project root) with wrench icon.
 	cfgRootPath := m.com.Workspace.BaseDir()
@@ -101,10 +118,23 @@ func (m *UI) landingRecentSessions(width, height int) string {
 	}
 
 	t := m.com.Styles
-	heading := t.Resource.Heading.Render("Recent sessions")
-	lines := []string{heading}
-
-	// Reserve the heading + a trailing hint line.
+	if limit := t.Presentation.RecentSessions; limit > 0 {
+		count := max(0, min(limit, height, len(sessions)))
+		lines := make([]string, 0, count)
+		for _, s := range sessions[:count] {
+			title := cmp.Or(s.Title, "(untitled)")
+			ago := humanize.Time(time.Unix(s.UpdatedAt, 0))
+			line := ansi.Truncate(title, width, "…")
+			if available := width - ansi.StringWidth(ago) - 2; available > 2 {
+				line = ansi.Truncate("- "+title, available, "…")
+				line += lipgloss.PlaceHorizontal(width-ansi.StringWidth(line), lipgloss.Right, ago)
+			}
+			lines = append(lines, t.Resource.Name.Render(line))
+		}
+		return lipgloss.JoinVertical(lipgloss.Left, lines...)
+	}
+	// Reserve the heading and a trailing hint line.
+	lines := []string{t.Resource.Heading.Render("Recent sessions")}
 	maxRows := max(1, height-2)
 	for i, s := range sessions {
 		if i >= maxRows {
@@ -119,10 +149,7 @@ func (m *UI) landingRecentSessions(width, height int) string {
 		default:
 			marker = " "
 		}
-		title := s.Title
-		if title == "" {
-			title = "(untitled)"
-		}
+		title := cmp.Or(s.Title, "(untitled)")
 		// Prefix is marker + space (2 cells); truncate the title so the
 		// row fits width and never wraps.
 		title = ansi.Truncate(title, max(1, width-2), "…")

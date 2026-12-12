@@ -10,6 +10,7 @@ import (
 	"github.com/taigrr/crush/internal/config"
 	"github.com/taigrr/crush/internal/ui/chat"
 	fimage "github.com/taigrr/crush/internal/ui/image"
+	"github.com/taigrr/crush/internal/ui/styles"
 	"github.com/taigrr/crush/internal/ui/util"
 )
 
@@ -61,6 +62,21 @@ func (m *UI) toggleCompactMode() tea.Cmd {
 	ws, compact := m.com.Workspace, m.forceCompactMode
 	return func() tea.Msg {
 		if err := ws.SetCompactMode(config.ScopeGlobal, compact); err != nil {
+			return util.ReportError(err)()
+		}
+		return nil
+	}
+}
+
+func (m *UI) toggleMinimalMode() tea.Cmd {
+	enabled := !m.com.Styles.Presentation.Minimal
+	m.applyStyles(m.com.Styles.WithMinimal(enabled))
+	m.textarea.MinHeight = m.com.Styles.Presentation.EditorMinHeight
+	m.setEditorPrompt(m.yoloMode)
+	m.updateLayoutAndSize()
+	ws := m.com.Workspace
+	return func() tea.Msg {
+		if err := ws.SetConfigField(config.ScopeGlobal, "options.tui.minimal_mode", enabled); err != nil {
 			return util.ReportError(err)()
 		}
 		return nil
@@ -189,8 +205,11 @@ func (m *UI) generateLayout(w, h int) uiLayout {
 	editorHeight := m.textarea.Height() + editorHeightMargin
 	// The sidebar width
 	sidebarWidth := 30
-	// The header height
-	const landingHeaderHeight = 4
+	p := m.com.Styles.Presentation
+	if m.state == uiOnboarding {
+		p = styles.DefaultPresentation()
+	}
+	margin, landingHeaderHeight, compactHeaderHeight := p.FrameMargin, p.LandingHeader, p.CompactHeader
 
 	var helpKeyMap help.KeyMap = m
 	if m.status != nil && m.status.ShowingAll() {
@@ -205,11 +224,11 @@ func (m *UI) generateLayout(w, h int) uiLayout {
 		layout.Len(area.Dy()-helpHeight),
 		layout.Fill(1),
 	).Split(area).Assign(&appRect, &helpRect)
-	appRect.Min.Y += 1
-	appRect.Max.Y -= 1
-	helpRect.Min.Y -= 1
-	appRect.Min.X += 1
-	appRect.Max.X -= 1
+	appRect.Min.Y += margin
+	appRect.Max.Y -= margin
+	helpRect.Min.Y -= margin
+	appRect.Min.X += margin
+	appRect.Max.X -= margin
 
 	if slices.Contains([]uiState{uiOnboarding, uiLanding}, m.state) {
 		// extra padding on left and right for these states
@@ -287,6 +306,7 @@ func (m *UI) generateLayout(w, h int) uiLayout {
 		uiLayout.editor = editorRect
 
 	case uiChat:
+		mainRect := appRect
 		if m.isCompact {
 			// Layout
 			//
@@ -297,8 +317,7 @@ func (m *UI) generateLayout(w, h int) uiLayout {
 			// editor
 			// ------
 			// help
-			const compactHeaderHeight = 1
-			var headerRect, mainRect image.Rectangle
+			var headerRect image.Rectangle
 			layout.Vertical(
 				layout.Len(compactHeaderHeight),
 				layout.Fill(1),
@@ -312,77 +331,33 @@ func (m *UI) generateLayout(w, h int) uiLayout {
 			uiLayout.sessionDetails = sessionDetailsArea
 			uiLayout.sessionDetails.Min.Y += compactHeaderHeight // adjust for header
 			// Add one line gap between header and main content
-			mainRect.Min.Y += 1
-			var editorRect image.Rectangle
-			layout.Vertical(
-				layout.Len(mainRect.Dy()-editorHeight),
-				layout.Fill(1),
-			).Split(mainRect).Assign(&mainRect, &editorRect)
-			mainRect.Max.X -= 1 // Add padding right
+			mainRect.Min.Y += compactHeaderHeight
 			uiLayout.header = headerRect
-			pillsHeight := m.pillsAreaHeight()
-			if pillsHeight > 0 {
-				pillsHeight = min(pillsHeight, mainRect.Dy())
-				var chatRect, pillsRect image.Rectangle
-				layout.Vertical(
-					layout.Len(mainRect.Dy()-pillsHeight),
-					layout.Fill(1),
-				).Split(mainRect).Assign(&chatRect, &pillsRect)
-				uiLayout.main = chatRect
-				uiLayout.pills = pillsRect
-			} else {
-				uiLayout.main = mainRect
-			}
-			// Add bottom margin to main
-			uiLayout.main.Max.Y -= 1
-			uiLayout.editor = editorRect
-		} else {
-			// Layout
-			//
-			// ------|---
-			// main  |
-			// ------| side
-			// editor|
-			// ----------
-			// help
-
-			var mainRect, sideRect image.Rectangle
-			if m.chatFullscreen {
-				// Fullscreen: no right sidebar; chat takes the full width.
-				mainRect = appRect
-			} else {
-				layout.Horizontal(
-					layout.Len(appRect.Dx()-sidebarWidth),
-					layout.Fill(1),
-				).Split(appRect).Assign(&mainRect, &sideRect)
-				// Add padding left
-				sideRect.Min.X += 1
-				uiLayout.sidebar = sideRect
-			}
-			var editorRect image.Rectangle
-			layout.Vertical(
-				layout.Len(mainRect.Dy()-editorHeight),
+		} else if !m.chatFullscreen {
+			layout.Horizontal(
+				layout.Len(appRect.Dx()-sidebarWidth),
 				layout.Fill(1),
-			).Split(mainRect).Assign(&mainRect, &editorRect)
-			mainRect.Max.X -= 1 // Add padding right
-			pillsHeight := m.pillsAreaHeight()
-			if pillsHeight > 0 {
-				pillsHeight = min(pillsHeight, mainRect.Dy())
-				var chatRect, pillsRect image.Rectangle
-				layout.Vertical(
-					layout.Len(mainRect.Dy()-pillsHeight),
-					layout.Fill(1),
-				).Split(mainRect).Assign(&chatRect, &pillsRect)
-				uiLayout.main = chatRect
-				uiLayout.pills = pillsRect
-			} else {
-				uiLayout.main = mainRect
-			}
-			// Add bottom margin to main
-			uiLayout.main.Max.Y -= 1
-			uiLayout.editor = editorRect
+			).Split(appRect).Assign(&mainRect, &uiLayout.sidebar)
+			uiLayout.sidebar.Min.X++
 		}
-	}
 
+		// All chat layouts share the editor, queue and conversation split.
+		layout.Vertical(
+			layout.Len(mainRect.Dy()-editorHeight),
+			layout.Fill(1),
+		).Split(mainRect).Assign(&uiLayout.main, &uiLayout.editor)
+		uiLayout.main.Max.X--
+		gap := p.ChatGap
+		if height := min(m.pillsAreaHeight(), uiLayout.main.Dy()); height > 0 {
+			layout.Vertical(
+				layout.Len(uiLayout.main.Dy()-height),
+				layout.Fill(1),
+			).Split(uiLayout.main).Assign(&uiLayout.main, &uiLayout.pills)
+			if m.promptQueue > 0 {
+				gap = p.QueueGap
+			}
+		}
+		uiLayout.main.Max.Y -= min(gap, max(0, uiLayout.main.Dy()-1))
+	}
 	return uiLayout
 }

@@ -351,6 +351,18 @@ func (t *baseToolMessageItem) Advance() bool {
 	return true
 }
 
+func (t *baseToolMessageItem) collapsed() bool {
+	return t.sty.Presentation.CollapseTools && !t.expandedContent
+}
+
+// GroupKey keeps consecutive collapsed tool calls together.
+func (t *baseToolMessageItem) GroupKey() string {
+	if t.collapsed() {
+		return "tools"
+	}
+	return ""
+}
+
 // RawRender implements [MessageItem].
 func (t *baseToolMessageItem) RawRender(width int) string {
 	// Tools render at full width (like diffs): command output, code, and
@@ -366,7 +378,7 @@ func (t *baseToolMessageItem) RawRender(width int) string {
 			Result:          t.result,
 			Anim:            t.anim,
 			ExpandedContent: t.expandedContent,
-			Compact:         t.isCompact,
+			Compact:         t.isCompact || t.collapsed(),
 			IsSpinning:      t.isSpinning(),
 			Status:          t.computeStatus(),
 			ImageConfig:     t.imageConfig,

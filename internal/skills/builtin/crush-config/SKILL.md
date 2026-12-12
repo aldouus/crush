@@ -226,6 +226,7 @@ custom role names (e.g. `scout`), each a full model selection:
     "disabled_skills": ["crush-config"],
     "tui": {
       "compact_mode": false,
+      "minimal_mode": false,
       "diff_mode": "unified",
       "transparent": false,
       "theme": "charmtone",

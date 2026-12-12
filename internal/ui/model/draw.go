@@ -18,6 +18,9 @@ import (
 
 // drawHeader draws the header section of the UI.
 func (m *UI) drawHeader(scr uv.Screen, area uv.Rectangle) {
+	if area.Empty() {
+		return
+	}
 	m.header.drawHeader(
 		scr,
 		area,
@@ -45,7 +48,7 @@ func (m *UI) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	// Tint the outer frame when a background session wants attention.
 	// Drawn behind the content so the reserved margin cells carry it and
 	// nothing else is displaced.
-	if m.state == uiChat || m.state == uiLanding {
+	if m.com.Styles.Presentation.FrameMargin > 0 && (m.state == uiChat || m.state == uiLanding) {
 		m.drawAttentionBorder(scr, area)
 	}
 
@@ -94,7 +97,11 @@ func (m *UI) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 
 	// Add status and help layer
 	m.status.SetHideHelp(isOnboarding)
-	m.status.Draw(scr, layout.status)
+	if m.com.Styles.Presentation.ModelStatus && !isOnboarding && !m.status.ShowingAll() && m.status.msg.IsEmpty() {
+		m.drawModelStatus(scr, layout.status)
+	} else {
+		m.status.Draw(scr, layout.status)
+	}
 
 	// Draw completions popup if open
 	if !isOnboarding && m.completionsOpen && m.completions.HasItems() {

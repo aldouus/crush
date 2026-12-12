@@ -90,6 +90,7 @@ type (
 	ActionSessionImportComplete struct {
 		Results []sessionimport.Result
 	}
+	ActionToggleMinimalMode       struct{}
 	ActionToggleHelp              struct{}
 	ActionToggleCompactMode       struct{}
 	ActionTogglePersistSidebar    struct{}

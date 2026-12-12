@@ -16,6 +16,21 @@ import (
 // DefaultStatusTTL is the default time-to-live for status messages.
 const DefaultStatusTTL = 5 * time.Second
 
+func (m *UI) drawModelStatus(scr uv.Screen, area uv.Rectangle) {
+	var parts []string
+	if m.yoloMode {
+		parts = append(parts, "Yolo")
+	}
+	if model := m.effectiveModel(); model != nil {
+		parts = append(parts, model.CatwalkCfg.Name)
+		if effort := reasoningInfoFor(model); effort != "" {
+			parts = append(parts, effort)
+		}
+	}
+	line := ansi.Truncate(strings.Join(parts, " · "), area.Dx(), "…")
+	uv.NewStyledString(m.com.Styles.Resource.AdditionalText.Render(line)).Draw(scr, area)
+}
+
 // Status is the status bar and help model.
 type Status struct {
 	com      *common.Common
@@ -111,6 +126,9 @@ func (s *Status) Draw(scr uv.Screen, area uv.Rectangle) {
 	info := msgStyle.Render(msg)
 
 	// Draw the info message over the help view
+	if s.com.Styles.Presentation.ModelStatus && !area.Empty() {
+		area.Min.Y = area.Max.Y - 1
+	}
 	uv.NewStyledString(ind+info).Draw(scr, area)
 }
 

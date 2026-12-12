@@ -66,6 +66,8 @@ const (
 )
 
 type Styles struct {
+	Presentation Presentation
+	palette      *QuickStyleOpts
 	// Header
 	Header struct {
 		Charm             lipgloss.Style // Style for "Charm™" label
