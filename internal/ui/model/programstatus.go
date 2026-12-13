@@ -13,7 +13,10 @@ import (
 	"github.com/taigrr/crush/internal/termstatus"
 )
 
-const programStatusWorking = "Working"
+const (
+	programStatusWorking    = "Working"
+	programStatusBackground = "Background job running"
+)
 
 // programStatusParent is the record every session record lives under.
 const programStatusParent = "s"
@@ -175,6 +178,9 @@ func sessionRecord(sess proto.SessionOverview, perm *permission.PermissionReques
 	case sess.IsBusy:
 		rec.state = termstatus.StateWorking
 		rec.msg = programStatusWorking
+	case sess.Backgrounded:
+		rec.state = termstatus.StateWorking
+		rec.msg = programStatusBackground
 	case out.state != "":
 		rec.state = out.state
 		rec.msg = out.msg

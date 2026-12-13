@@ -415,7 +415,7 @@ func (s *SessionsSidebar) workspaceCounts(q string, wi int) SessionCounts {
 				// as Working (it is active and needs attention), keeping
 				// Ready == number of visible green dots.
 				c.Working++
-			case sess.IsBusy:
+			case sess.IsBusy, sess.Backgrounded:
 				c.Working++
 			case sessionReady(sess):
 				// Ready == waiting-for-review == the green dot in
@@ -495,6 +495,9 @@ func (s *SessionsSidebar) sortWorkspaceSessions(wi int) {
 			if a.IsBusy != b.IsBusy {
 				return a.IsBusy
 			}
+			if !a.IsBusy && a.Backgrounded != b.Backgrounded {
+				return a.Backgrounded
+			}
 			if !a.IsBusy && a.Scheduled != b.Scheduled {
 				// Running overrides scheduled, so the tier only splits
 				// idle sessions.
@@ -537,7 +540,8 @@ func (s *SessionsSidebar) clampCursor() {
 // rebuildInboxRows projects a FLAT, cross-workspace list sectioned by
 // status. Section order (highest priority first): Blocked (waiting on a
 // permission/question prompt), Favorite (pinned by the user), then Running
-// (busy), Scheduled (an active loop or cron wake-up, not busy), Unread
+// (busy), Backgrounded (a running background job, not busy), Scheduled
+// (an active loop or cron wake-up, not busy), Unread
 // (unread, not busy), and Read (everything else). Each
 // session lands in exactly one section by that priority, so a favorited or
 // blocked session sticks to the top regardless of its busy/unread state.
@@ -579,6 +583,8 @@ func (s *SessionsSidebar) collectInboxRefs(q string, wi int, buckets *[inboxSect
 			sec = inboxFavorite
 		case sess.IsBusy:
 			sec = inboxRunning
+		case sess.Backgrounded:
+			sec = inboxBackgrounded
 		case sess.Scheduled:
 			sec = inboxScheduled
 		case sess.Unread:
@@ -650,13 +656,14 @@ const (
 	inboxBlocked = iota
 	inboxFavorite
 	inboxRunning
+	inboxBackgrounded
 	inboxScheduled
 	inboxUnread
 	inboxRead
 	inboxSectionCount
 )
 
-var inboxSectionLabels = [inboxSectionCount]string{"Blocked", "Favorite", "Running", "Scheduled", "Unread", "Read"}
+var inboxSectionLabels = [inboxSectionCount]string{"Blocked", "Favorite", "Running", "Backgrounded", "Scheduled", "Unread", "Read"}
 
 // inboxRef locates one inbox session row; upd is its UpdatedAt.
 type inboxRef struct {
@@ -1625,7 +1632,7 @@ func (s *SessionsSidebar) renderSessionRow(t *styles.Styles, sess proto.SessionO
 	switch {
 	case pending:
 		statusStyle = t.Resource.ErrorIcon
-	case sess.IsBusy:
+	case sess.IsBusy, sess.Backgrounded:
 		statusStyle = t.Resource.BusyIcon
 	case sess.Scheduled:
 		statusStyle = t.Resource.ScheduledIcon
@@ -1633,7 +1640,7 @@ func (s *SessionsSidebar) renderSessionRow(t *styles.Styles, sess proto.SessionO
 		statusStyle = t.Resource.OnlineIcon
 	}
 	marker := " "
-	if pending || sess.IsBusy || sess.Scheduled || sess.Unread {
+	if pending || sess.IsBusy || sess.Backgrounded || sess.Scheduled || sess.Unread {
 		marker = statusStyle.String()
 	}
 	if marked {

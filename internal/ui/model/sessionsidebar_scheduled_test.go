@@ -95,3 +95,31 @@ func TestSessionReadyExcludesScheduled(t *testing.T) {
 	require.False(t, sessionReady(proto.SessionOverview{Unread: true, Scheduled: true}))
 	require.False(t, sessionReady(proto.SessionOverview{Unread: true, IsBusy: true}))
 }
+
+func TestSidebar_Backgrounded(t *testing.T) {
+	t.Parallel()
+	s := newTestSidebar(t)
+	s.SetOverviews([]proto.WorkspaceOverview{{
+		Root:     "/proj/a",
+		Attached: true,
+		Sessions: []proto.SessionOverview{
+			{ID: "sched", Scheduled: true, UpdatedAt: 100},
+			{ID: "bg", Backgrounded: true, Unread: true, Scheduled: true, UpdatedAt: 90},
+			{ID: "busy", IsBusy: true, UpdatedAt: 80},
+		},
+	}})
+	var ids []string
+	for _, sess := range s.overviews[0].Sessions {
+		ids = append(ids, sess.ID)
+	}
+	require.Equal(t, []string{"busy", "bg", "sched"}, ids)
+	c := s.SessionCounts()
+	require.Equal(t, 0, c.Ready, "a backgrounded unread session is not ready")
+	require.Equal(t, 2, c.Working)
+
+	s.ToggleInbox()
+	sec := inboxSections(s)
+	require.Equal(t, []string{"bg"}, sec["Backgrounded"], "backgrounded overrides scheduled and unread")
+	require.Equal(t, []string{"busy"}, sec["Running"])
+	require.False(t, sessionReady(proto.SessionOverview{Unread: true, Backgrounded: true}))
+}

@@ -63,6 +63,45 @@ type BackgroundShell struct {
 	exitErr     error
 	completedAt atomic.Int64 // Unix timestamp when job completed (0 if still running)
 	killed      atomic.Bool
+	sessionID   atomic.Pointer[string]
+}
+
+// SetSessionID records the session that owns this shell once it has been
+// moved to the background, so the session can report it is backgrounded.
+func (bs *BackgroundShell) SetSessionID(id string) {
+	bs.sessionID.Store(&id)
+	if id != "" {
+		notifySessionJobsChanged()
+	}
+}
+
+// sessionJobsChanged is called whenever the set of sessions owning a
+// running background shell may have changed.
+var sessionJobsChanged atomic.Pointer[func()]
+
+// OnSessionJobsChanged registers fn to be called whenever a session-owned
+// background shell starts, finishes, or is killed. It replaces any
+// previously registered callback; nil clears it.
+func OnSessionJobsChanged(fn func()) {
+	if fn == nil {
+		sessionJobsChanged.Store(nil)
+		return
+	}
+	sessionJobsChanged.Store(&fn)
+}
+
+func notifySessionJobsChanged() {
+	if fn := sessionJobsChanged.Load(); fn != nil {
+		(*fn)()
+	}
+}
+
+// SessionID returns the owning session recorded by SetSessionID, or "".
+func (bs *BackgroundShell) SessionID() string {
+	if p := bs.sessionID.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 // BackgroundShellManager manages background shell instances.
@@ -114,6 +153,11 @@ func (m *BackgroundShellManager) Start(ctx context.Context, workingDir string, b
 	m.shells.Set(id, bgShell)
 
 	go func() {
+		defer func() {
+			if bgShell.SessionID() != "" {
+				notifySessionJobsChanged()
+			}
+		}()
 		defer close(bgShell.done)
 
 		err := shell.ExecStream(shellCtx, command, bgShell.stdout, bgShell.stderr)
@@ -134,9 +178,12 @@ func (m *BackgroundShellManager) Get(id string) (*BackgroundShell, bool) {
 // Remove removes a background shell from the manager without terminating it.
 // This is useful when a shell has already completed and you just want to clean up tracking.
 func (m *BackgroundShellManager) Remove(id string) error {
-	_, ok := m.shells.Take(id)
+	shell, ok := m.shells.Take(id)
 	if !ok {
 		return fmt.Errorf("background shell not found: %s", id)
+	}
+	if shell.SessionID() != "" && !shell.IsDone() {
+		notifySessionJobsChanged()
 	}
 	return nil
 }
@@ -161,6 +208,9 @@ func (m *BackgroundShellManager) Kill(id string) error {
 		// Clean exit.
 		return nil
 	case <-time.After(KillGracePeriod):
+		if shell.SessionID() != "" {
+			notifySessionJobsChanged()
+		}
 		slog.Warn(
 			"Background shell did not exit within grace period; abandoning",
 			"id", id,
@@ -185,6 +235,18 @@ func (m *BackgroundShellManager) List() []string {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// ActiveSessions returns the IDs of sessions that own at least one
+// background shell that is still running.
+func (m *BackgroundShellManager) ActiveSessions() map[string]bool {
+	active := make(map[string]bool)
+	for sh := range m.shells.Seq() {
+		if id := sh.SessionID(); id != "" && !sh.IsDone() {
+			active[id] = true
+		}
+	}
+	return active
 }
 
 // Cleanup removes completed jobs that have been finished for more than the retention period

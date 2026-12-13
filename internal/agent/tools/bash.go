@@ -345,6 +345,7 @@ func NewBashTool(permissions permission.Service, workingDir WorkingDirFunc, attr
 				}
 
 				// Still running after fast-failure check - return as background job
+				bgShell.SetSessionID(sessionID)
 				go watchBackgroundJob(bgShell, sessionID, permission.PolicyFromContext(ctx), notify)
 				return backgroundedBashResponse(bgShell, params, startTime, fmt.Sprintf("Background shell started with ID: %s\n\nUse job_output tool to view output or job_kill to terminate.", bgShell.ID)), nil
 			}
@@ -410,6 +411,7 @@ func NewBashTool(permissions permission.Service, workingDir WorkingDirFunc, attr
 			}
 
 			// Still running - keep as background job
+			bgShell.SetSessionID(sessionID)
 			go watchBackgroundJob(bgShell, sessionID, permission.PolicyFromContext(ctx), notify)
 			return backgroundedBashResponse(bgShell, params, startTime, fmt.Sprintf("%s\n\nBackground shell ID: %s\n\nUse job_output tool to view output or job_kill to terminate.", bgMessage, bgShell.ID)), nil
 		},

@@ -279,6 +279,9 @@ type SessionOverview struct {
 	// Scheduled is true when the session has at least one active (not
 	// paused) loop or cron wake-up on the node that owns it.
 	Scheduled bool `json:"scheduled,omitempty"`
+	// Backgrounded is true when no LLM turn is running but the session
+	// still owns at least one running background job on this node.
+	Backgrounded bool `json:"backgrounded,omitempty"`
 }
 
 // WorkspaceOverview groups a workspace's sessions for the picker. Attached

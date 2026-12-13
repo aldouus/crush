@@ -112,7 +112,7 @@ func (m *UI) landingRecentSessions(width, height int) string {
 		}
 		var marker string
 		switch {
-		case s.IsBusy:
+		case s.IsBusy, s.Backgrounded:
 			marker = t.Resource.BusyIcon.String()
 		case s.Unread:
 			marker = t.Resource.OnlineIcon.String()

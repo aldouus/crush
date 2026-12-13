@@ -341,7 +341,7 @@ func New(ctx context.Context, cfg *config.ConfigStore, shutdownFn ShutdownFunc) 
 			sound.SetMuted(c.Options.Sound.Disabled)
 		}
 	}
-	return &Backend{
+	b := &Backend{
 		workspaces:     csync.NewMap[string, *Workspace](),
 		pathIndex:      make(map[string]string),
 		cfg:            cfg,
@@ -354,6 +354,8 @@ func New(ctx context.Context, cfg *config.ConfigStore, shutdownFn ShutdownFunc) 
 		attention:      pubsub.NewBroker[proto.AttentionEvent](),
 		yoloByRoot:     make(map[string]bool),
 	}
+	shell.OnSessionJobsChanged(b.publishSchedulesChanged)
+	return b
 }
 
 // SetCreateGrace overrides the create-grace window. Intended for tests

@@ -91,7 +91,7 @@ const (
 // sidebar ready tally and the green row dot) and the window attention
 // border, so the count, the dot, and the border can never disagree.
 func sessionReady(sess proto.SessionOverview) bool {
-	return sess.Unread && !sess.IsBusy && !sess.Scheduled
+	return sess.Unread && !sess.IsBusy && !sess.Backgrounded && !sess.Scheduled
 }
 
 // BackgroundAttention computes the window attention signal, excluding
