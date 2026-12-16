@@ -235,11 +235,12 @@ const (
 	featureHeartbeat           = "heartbeat"
 	featureDeviceAttention     = "device_attention"
 	featureIdempotency         = "idempotency"
+	featureMembers             = "members"
 )
 
 var bridgeFeatures = []string{
 	featureJSONBody, featureSwarmTarget, featureStreamResume, featureStreamSessionFilter,
-	featureHeartbeat, featureDeviceAttention, featureIdempotency,
+	featureHeartbeat, featureDeviceAttention, featureIdempotency, featureMembers,
 }
 
 // bridgeLimits are the per device, per node limits advertised by info.
@@ -266,6 +267,9 @@ type infoReply struct {
 	Scopes   []string     `json:"scopes"`
 	Features []string     `json:"features"`
 	Limits   bridgeLimits `json:"limits"`
+	// Members is the cluster as the pairing poll lists it, so a device
+	// that connected through any member learns every member's addresses.
+	Members []pairing.MemberInfo `json:"members,omitempty"`
 }
 
 // Control notice types and revocation reasons.

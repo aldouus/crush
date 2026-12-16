@@ -832,6 +832,7 @@ Mesh subjects (`crush.creds`, `crush.devices`, `crush.repl.*`, `$SYS`, `$JS.API`
 ### Reconnect and revocation
 
 - On disconnect, retry the `urls`, then the endpoints of other `members`, with backoff.
+- Any member is a valid entry node: every member installs every non-revoked device from its registry copy, so a phone paired through one node authenticates to any other while the pairing node is down. Credentials are the device nkey only; there is no short-lived token to refresh. After connecting to any member, `info` returns the current `members` (feature `members`), and every member publishes `crush.client.v1.<dev>.members` whenever membership or a member's device endpoints change. Rush should replace its stored members with each such list.
 - The device ports are bound only while the device is paired (or an offer is open), so after revocation the port may be closed: a connection refused after a revocation is expected.
 - A revoked device's connections are closed by every node within one registry update, and new connections fail with `Authorization Violation`.
 - `Authorization Violation` alone is **not** proof of revocation: a member that has not yet received the device record (replication lag, a partition) refuses the same way. The pairing node installs the user before the poll reports `approved`, so connect to it first.
