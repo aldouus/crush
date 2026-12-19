@@ -112,7 +112,11 @@ type Backend struct {
 	sessionListMu sync.Mutex
 	sessionPasses sessionPassCache
 	// replicaGuard bounds replication reads of detached databases.
-	replicaGuard   stallGuard
+	replicaGuard stallGuard
+	// names holds every detached session's swarm identity in memory.
+	names nameIndex
+	// stopNames ends the name index refresh loop.
+	stopNames      context.CancelFunc
 	createGrace    time.Duration
 	reconnectGrace time.Duration
 
@@ -355,6 +359,11 @@ func New(ctx context.Context, cfg *config.ConfigStore, shutdownFn ShutdownFunc) 
 		yoloByRoot:     make(map[string]bool),
 	}
 	shell.OnSessionJobsChanged(b.publishSchedulesChanged)
+	if ctx != nil {
+		nctx, cancel := context.WithCancel(ctx)
+		b.stopNames = cancel
+		go b.runNameIndex(nctx)
+	}
 	return b
 }
 
@@ -908,6 +917,14 @@ func (b *Backend) teardown(ws *Workspace) {
 
 	ws.invokeShutdown()
 
+	// The workspace's sessions are detached now: re-index their names
+	// before the next lookup.
+	if ws.Cfg != nil {
+		if dd := ws.Cfg.Config().Options.DataDirectory; dd != "" {
+			b.markNameDirDirty(dd)
+		}
+	}
+
 	if remaining == 0 && b.shutdownFn != nil && !b.persistent.Load() {
 		slog.Info("Last workspace removed, shutting down server...")
 		b.shutdownFn()
@@ -1151,6 +1168,9 @@ func (b *Backend) Shutdown() {
 // detach/idle teardown becomes a no-op and the "last workspace removed"
 // path does not race the explicit teardown.
 func (b *Backend) ShutdownWorkspaces() {
+	if b.stopNames != nil {
+		b.stopNames()
+	}
 	b.mu.Lock()
 	wss := make([]*Workspace, 0, b.workspaces.Len())
 	for id, ws := range b.workspaces.Seq2() {

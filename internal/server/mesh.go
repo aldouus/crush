@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +42,11 @@ const (
 	// swarmLookupWindow bounds how long a lookup waits for other nodes.
 	// Answering nodes peek their detached workspaces on disk, which can
 	// take a moment on a busy machine over a slow link.
-	swarmLookupWindow = 3 * time.Second
+	swarmLookupWindow = 5 * time.Second
+	// swarmLookupBudget bounds how long an answering node searches, kept
+	// well under swarmLookupWindow so its reply arrives before the asker
+	// gives up. A partial answer beats a late one.
+	swarmLookupBudget = 3 * time.Second
 	// meshRequestAttempts and meshRequestBackoff retry a request that
 	// found no responder: a node's server can briefly lack its
 	// subscriptions while it restarts.
@@ -108,15 +113,18 @@ type swarmLookupReply struct {
 
 func (m *meshBridge) SwarmLookup(ctx context.Context, address string) ([]backend.SwarmLookupResult, error) {
 	nc := m.mesh.Conn()
+	if !nc.IsConnected() {
+		return nil, fmt.Errorf("this node's cluster mesh connection is %s", strings.ToLower(nc.Status().String()))
+	}
 	inbox := nc.NewRespInbox()
 	sub, err := nc.SubscribeSync(inbox)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("subscribe for swarm lookup replies: %w", err)
 	}
 	defer func() { _ = sub.Unsubscribe() }()
 	data, _ := json.Marshal(swarmLookupRequest{From: m.NodeID(), Address: address})
 	if err := nc.PublishRequest(subjSwarmLookup, inbox, data); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("publish swarm lookup to the cluster mesh: %w", err)
 	}
 	members := m.node.Members()
 	pending := make(map[string]string, len(members))
@@ -150,10 +158,33 @@ func (m *meshBridge) SwarmLookup(ctx context.Context, address string) ([]backend
 		matches = append(matches, *rep.Match)
 	}
 	if len(pending) > 0 {
-		names := slices.Sorted(maps.Values(pending))
-		return matches, &backend.SwarmNodesSilentError{Nodes: names, Window: swarmLookupWindow}
+		return matches, m.silentNodes(members, pending)
 	}
 	return matches, nil
+}
+
+// silentNodes explains, per node, why pending nodes gave no answer.
+func (m *meshBridge) silentNodes(members []cluster.Member, pending map[string]string) error {
+	names := slices.Sorted(maps.Values(pending))
+	routes, ok := m.mesh.RoutedPeers()
+	if !ok {
+		return &backend.SwarmNodesSilentError{Nodes: names, Window: swarmLookupWindow}
+	}
+	var failures []backend.SwarmNodeFailure
+	for _, mem := range members {
+		name, silent := pending[mem.NodeID]
+		if !silent {
+			continue
+		}
+		f := backend.SwarmNodeFailure{Node: name, Reason: backend.SwarmNodeNoReply}
+		if !routes[mem.NodeID] {
+			f.Reason = backend.SwarmNodeNoRoute
+			f.LastSeen = mem.LastSeen
+		}
+		failures = append(failures, f)
+	}
+	slices.SortFunc(failures, func(a, b backend.SwarmNodeFailure) int { return cmp.Compare(a.Node, b.Node) })
+	return &backend.SwarmNodesSilentError{Nodes: names, Window: swarmLookupWindow, Failures: failures}
 }
 
 // request sends a mesh request to nodeID, retrying briefly when no
@@ -625,7 +656,7 @@ func (m *meshBridge) subscribe() error {
 			}
 			go func() {
 				rep := swarmLookupReply{NodeID: self}
-				ctx, cancel := context.WithTimeout(context.Background(), swarmLookupWindow)
+				ctx, cancel := context.WithTimeout(context.Background(), swarmLookupBudget)
 				res, err := m.backend.LookupLocalSwarmAddress(ctx, req.Address)
 				cancel()
 				switch {
