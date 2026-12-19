@@ -35,7 +35,7 @@ type List struct {
 	renderCallbacks []func(idx, selectedIdx int, item Item) Item
 
 	// cache is the F6 list-level render memo, keyed by item pointer.
-	// Each entry stores the rendered content, a pre-split slice of
+	// Each entry stores the rendered content as a pre-split slice of
 	// lines (so AtBottom / Render / VisibleItemIndices /
 	// findItemAtY all share one render per frame), the height, and
 	// the keys that govern invalidation (width and version). The
@@ -58,19 +58,18 @@ type listCacheEntry struct {
 	width   int
 	version uint64
 	frozen  bool
-	content string
 	lines   []string
 	height  int
 }
 
-// renderedItem is the legacy view of a cached entry returned by getItem.
-// Internal callers that don't need the line slice keep using this
-// shape; functions that walk lines (Render) take the slice off the
-// cache entry directly.
+// Measure the gap separately because the next item can change independently.
 type renderedItem struct {
-	content string
-	height  int
+	height int
+	gap    int
 }
+
+// span includes the space between this item and the next.
+func (r renderedItem) span() int { return r.height + r.gap }
 
 // NewList creates a new lazy-loaded list.
 func NewList(items ...Item) *List {
@@ -113,6 +112,26 @@ func (l *List) Gap() int {
 	return l.gap
 }
 
+// Adjacent items with the same nonempty group key share no gap.
+type groupedItem interface {
+	GroupKey() string
+}
+
+func (l *List) gapAfter(idx int) int {
+	if l.gap <= 0 {
+		return 0
+	}
+	curr, ok := l.items[idx].(groupedItem)
+	if !ok || idx+1 == len(l.items) {
+		return l.gap
+	}
+	key := curr.GroupKey()
+	if next, ok := l.items[idx+1].(groupedItem); ok && key != "" && key == next.GroupKey() {
+		return 0
+	}
+	return l.gap
+}
+
 // AtBottom returns whether the list is showing the last item at the bottom.
 func (l *List) AtBottom() bool {
 	if len(l.items) == 0 {
@@ -126,12 +145,7 @@ func (l *List) AtBottom() bool {
 			// No need to calculate further, we're already past the viewport height
 			return false
 		}
-		item := l.getItem(idx)
-		itemHeight := item.height
-		if l.gap > 0 && idx > l.offsetIdx {
-			itemHeight += l.gap
-		}
-		totalHeight += itemHeight
+		totalHeight += l.getItem(idx).span()
 	}
 
 	return totalHeight-l.offsetLine <= l.height
@@ -161,11 +175,7 @@ func (l *List) Len() int {
 func (l *List) TotalHeight() int {
 	total := 0
 	for idx := range l.items {
-		item := l.getItem(idx)
-		total += item.height
-		if l.gap > 0 && idx < len(l.items)-1 {
-			total += l.gap
-		}
+		total += l.getItem(idx).span()
 	}
 	return total
 }
@@ -180,11 +190,7 @@ func (l *List) ScrollPosition() (offsetIdx, offsetLine int) {
 func (l *List) Offset() int {
 	offset := 0
 	for idx := range l.offsetIdx {
-		item := l.getItem(idx)
-		offset += item.height
-		if l.gap > 0 && idx < len(l.items)-1 {
-			offset += l.gap
-		}
+		offset += l.getItem(idx).span()
 	}
 	offset += l.offsetLine
 	return offset
@@ -196,12 +202,7 @@ func (l *List) lastOffsetItem() (int, int, int) {
 	var totalHeight int
 	var idx int
 	for idx = len(l.items) - 1; idx >= 0; idx-- {
-		item := l.getItem(idx)
-		itemHeight := item.height
-		if l.gap > 0 && idx < len(l.items)-1 {
-			itemHeight += l.gap
-		}
-		totalHeight += itemHeight
+		totalHeight += l.getItem(idx).span()
 		if totalHeight > l.height {
 			break
 		}
@@ -225,7 +226,11 @@ func (l *List) getItem(idx int) renderedItem {
 	if entry == nil {
 		return renderedItem{}
 	}
-	return renderedItem{content: entry.content, height: entry.height}
+	item := renderedItem{height: entry.height}
+	if idx+1 < len(l.items) {
+		item.gap = l.gapAfter(idx)
+	}
+	return item
 }
 
 // renderItemEntry returns the cache entry for the given index, populating
@@ -298,7 +303,6 @@ func (l *List) renderItemEntry(idx int) *listCacheEntry {
 	entry.width = l.width
 	entry.version = finalVersion
 	entry.frozen = frozen
-	entry.content = rendered
 	entry.lines = lines
 	entry.height = height
 	return entry
@@ -415,10 +419,7 @@ func (l *List) ScrollBy(lines int) {
 		l.offsetLine += lines
 		currentItem := l.getItem(l.offsetIdx)
 		for l.offsetLine >= currentItem.height {
-			l.offsetLine -= currentItem.height
-			if l.gap > 0 {
-				l.offsetLine = max(0, l.offsetLine-l.gap)
-			}
+			l.offsetLine = max(0, l.offsetLine-currentItem.span())
 
 			// Move to next item
 			l.offsetIdx++
@@ -447,12 +448,7 @@ func (l *List) ScrollBy(lines int) {
 				l.ScrollToTop()
 				break
 			}
-			prevItem := l.getItem(l.offsetIdx)
-			totalHeight := prevItem.height
-			if l.gap > 0 {
-				totalHeight += l.gap
-			}
-			l.offsetLine += totalHeight
+			l.offsetLine += l.getItem(l.offsetIdx).span()
 		}
 	}
 }
@@ -469,11 +465,7 @@ func (l *List) VisibleItemIndices() (startIdx, endIdx int) {
 	visibleHeight := -l.offsetLine
 
 	for currentIdx < len(l.items) {
-		item := l.getItem(currentIdx)
-		visibleHeight += item.height
-		if l.gap > 0 {
-			visibleHeight += l.gap
-		}
+		visibleHeight += l.getItem(currentIdx).span()
 
 		if visibleHeight >= l.height {
 			break
@@ -532,26 +524,11 @@ func (l *List) Render() string {
 				visible = visible[:remaining]
 			}
 			lines = append(lines, visible...)
-
-			// Gap rows after the item, capped to the
-			// remaining budget so a 30k-line item with a
-			// trailing gap can't push past the viewport.
-			if l.gap > 0 {
-				gapBudget := min(budget-len(lines), l.gap)
-				for range gapBudget {
-					lines = append(lines, "")
-				}
-			}
-		} else {
-			// offsetLine starts inside the gap.
-			gapOffset := currentOffset - itemHeight
-			gapRemaining := l.gap - gapOffset
-			if gapRemaining > 0 {
-				gapBudget := min(budget-len(lines), gapRemaining)
-				for range gapBudget {
-					lines = append(lines, "")
-				}
-			}
+		}
+		// The viewport may start inside the gap or end before it.
+		gap := l.gapAfter(currentIdx) - max(0, currentOffset-itemHeight)
+		for range min(budget-len(lines), gap) {
+			lines = append(lines, "")
 		}
 
 		currentIdx++
@@ -681,8 +658,8 @@ func (l *List) ScrollToSelected() {
 		for i := l.selectedIdx; i >= 0; i-- {
 			item := l.getItem(i)
 			totalHeight += item.height
-			if l.gap > 0 && i < l.selectedIdx {
-				totalHeight += l.gap
+			if i < l.selectedIdx {
+				totalHeight += item.gap
 			}
 			if totalHeight >= l.height {
 				l.offsetIdx = i
@@ -899,10 +876,7 @@ func (l *List) findItemAtY(_, y int) (itemIdx int, itemY int) {
 		}
 
 		// Move to next item
-		currentLine = itemEndLine
-		if l.gap > 0 {
-			currentLine += l.gap
-		}
+		currentLine += item.span()
 		currentIdx++
 	}
 
