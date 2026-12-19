@@ -19,6 +19,7 @@ import (
 	"github.com/taigrr/crush/internal/oauth/copilot"
 	"github.com/taigrr/crush/internal/oauth/grok"
 	"github.com/taigrr/crush/internal/oauth/hyper"
+	"github.com/taigrr/crush/internal/oauth/openai"
 )
 
 var loginCmd = &cobra.Command{
@@ -27,7 +28,7 @@ var loginCmd = &cobra.Command{
 	Short:   "Login Crush to a platform",
 	Long: `Login Crush to a specified platform.
 The platform should be provided as an argument.
-Available platforms are: hyper, copilot, grok.`,
+Available platforms are: hyper, copilot, grok, openai (chatgpt).`,
 	Example: `
 # Authenticate with Charm Hyper
 crush login
@@ -38,6 +39,9 @@ crush login copilot
 # Authenticate with Grok (opens a browser; reuses your grok CLI login if present)
 crush login grok
 
+# Authenticate with a ChatGPT account (Sign in with ChatGPT)
+crush login openai
+
 # Force re-authentication even if already logged in
 crush login -f copilot
   `,
@@ -47,6 +51,9 @@ crush login -f copilot
 		"github",
 		"github-copilot",
 		"grok",
+		"openai",
+		"chatgpt",
+		"codex",
 	},
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -74,6 +81,8 @@ crush login -f copilot
 			return loginCopilot(c, ws.ID, force)
 		case "grok", "xai-grok":
 			return loginGrok(c, ws.ID, force)
+		case "openai", "chatgpt", "codex":
+			return loginOpenAI(c, ws.ID, force)
 		default:
 			return fmt.Errorf("unknown platform: %s", args[0])
 		}
@@ -254,6 +263,79 @@ func loginGrok(c *client.Client, wsID string, force bool) error {
 	fmt.Println()
 	fmt.Println("You're now authenticated with Grok!")
 	return nil
+}
+
+func loginOpenAI(c *client.Client, wsID string, force bool) error {
+	ctx := getLoginContext()
+
+	signIn := chatGPTSignIn(ctx, c, wsID)
+	if signIn != nil && !force {
+		fmt.Println("You are already logged in to OpenAI with a ChatGPT account.")
+		fmt.Println("Use --force to re-authenticate.")
+		return nil
+	}
+	// Reusing the issued client ID keeps OpenAI from registering a second
+	// agent for the same account.
+	var issuedClientID string
+	if signIn != nil && signIn.Client != nil {
+		issuedClientID = signIn.Client.ClientID
+	}
+
+	token, err := openaiBrowserLogin(ctx, issuedClientID)
+	if err != nil {
+		return err
+	}
+
+	if err := c.SetConfigField(ctx, wsID, config.ScopeGlobal, "providers.openai.oauth", token); err != nil {
+		return err
+	}
+
+	fmt.Println()
+	fmt.Println("You're now authenticated with your ChatGPT account!")
+	fmt.Println("OpenAI models now use your ChatGPT plan. A saved API key is kept and used again after `crush logout openai`.")
+	return nil
+}
+
+func chatGPTSignIn(ctx context.Context, c *client.Client, wsID string) *oauth.Token {
+	cfg, err := c.GetConfig(ctx, wsID)
+	if err != nil || cfg == nil {
+		return nil
+	}
+	pc, _ := cfg.Providers.Get("openai")
+	return pc.OAuthToken
+}
+
+func openaiBrowserLogin(ctx context.Context, issuedClientID string) (*oauth.Token, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	hostID, err := openai.HostID()
+	if err != nil {
+		return nil, err
+	}
+	session, err := openai.StartLogin(ctx, hostID, issuedClientID)
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+
+	fmt.Println("Opening your browser to sign in with ChatGPT...")
+	fmt.Println()
+	fmt.Println(lipgloss.NewStyle().Hyperlink(session.AuthURL, "id=openai").Render(session.AuthURL))
+	fmt.Println()
+	if err := browser.OpenURL(session.AuthURL); err != nil {
+		fmt.Println("Could not open the browser automatically. Open the URL above manually.")
+	}
+	if issuedClientID != "" {
+		// OpenAI never redirects for a registration the user removed,
+		// so without this hint the wait would only time out.
+		fmt.Println("Reusing Crush's existing ChatGPT registration. If the browser shows an error instead of")
+		fmt.Println("a consent screen, press Ctrl+C, run `crush logout openai`, and log in again.")
+		fmt.Println()
+	}
+	fmt.Println("Waiting for authorization...")
+
+	return session.Wait(ctx)
 }
 
 // grokToken obtains a Grok OAuth token. Unless force is set, it

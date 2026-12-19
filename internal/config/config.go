@@ -19,6 +19,7 @@ import (
 	"github.com/taigrr/crush/internal/oauth"
 	"github.com/taigrr/crush/internal/oauth/copilot"
 	"github.com/taigrr/crush/internal/oauth/grok"
+	openaip "github.com/taigrr/crush/internal/oauth/openai"
 	"github.com/taigrr/crush/internal/sound"
 )
 
@@ -196,6 +197,19 @@ func (c *ProviderConfig) SetupGrok() {
 		c.ExtraHeaders = make(map[string]string)
 	}
 	maps.Copy(c.ExtraHeaders, grok.Headers())
+}
+
+// SetupChatGPT makes the plan token the credential in place of any API
+// key, and pins the base URL so the token is never sent to a proxy or
+// gateway configured for API-key traffic.
+func (c *ProviderConfig) SetupChatGPT() {
+	if c.OAuthToken == nil {
+		return
+	}
+	c.APIKey = c.OAuthToken.AccessToken
+	c.APIKeyTemplate = c.OAuthToken.AccessToken
+	c.BaseURL = openaip.Resource
+	c.FlatRate = true
 }
 
 type MCPType string

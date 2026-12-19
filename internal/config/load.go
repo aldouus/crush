@@ -404,6 +404,10 @@ func (c *Config) applyProviderSpecificConfig(store *ConfigStore, env env.Env, re
 		prepared.SetupGitHubCopilot()
 	case p.ID == catwalk.InferenceProviderGrok && config.OAuthToken != nil:
 		prepared.SetupGrok()
+	case p.ID == catwalk.InferenceProviderOpenAI && config.OAuthToken != nil:
+		// A sign-in stores no api_key, so skip the missing-key check.
+		prepared.SetupChatGPT()
+		return false
 	}
 
 	switch p.ID {
