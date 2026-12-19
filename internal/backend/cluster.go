@@ -169,19 +169,68 @@ func mergeReplicas(local []proto.WorkspaceOverview, replicas map[string][]proto.
 	return append(local, remote.Overviews...)
 }
 
+// SwarmNodeReason says why a node gave no swarm lookup answer.
+type SwarmNodeReason int
+
+const (
+	// SwarmNodeNoReply means the node is routed but did not reply in
+	// time: its server is slow, busy, restarting, or on an older build.
+	SwarmNodeNoReply SwarmNodeReason = iota
+	// SwarmNodeNoRoute means this node has no mesh route to it, so the
+	// request never reached it: it is offline, unreachable over the
+	// network, or failing the TLS handshake.
+	SwarmNodeNoRoute
+)
+
+// SwarmNodeFailure is one node that did not answer a swarm lookup.
+type SwarmNodeFailure struct {
+	Node     string
+	Reason   SwarmNodeReason
+	LastSeen time.Time
+}
+
 // SwarmNodesSilentError reports cluster nodes that did not answer a
-// swarm lookup within the lookup window.
+// swarm lookup within the lookup window. Failures, when set, says why
+// per node; Nodes lists every silent node either way.
 type SwarmNodesSilentError struct {
-	Nodes  []string
-	Window time.Duration
+	Nodes    []string
+	Window   time.Duration
+	Failures []SwarmNodeFailure
+}
+
+func joinNodes(nodes []string) string {
+	noun := "node"
+	if len(nodes) > 1 {
+		noun = "nodes"
+	}
+	return noun + " " + strings.Join(nodes, ", ")
 }
 
 func (e *SwarmNodesSilentError) Error() string {
-	noun := "node"
-	if len(e.Nodes) > 1 {
-		noun = "nodes"
+	if len(e.Failures) == 0 {
+		return fmt.Sprintf("%s did not answer within %s", joinNodes(e.Nodes), e.Window)
 	}
-	return fmt.Sprintf("%s %s did not answer within %s", noun, strings.Join(e.Nodes, ", "), e.Window)
+	var unrouted, slow []string
+	for _, f := range e.Failures {
+		switch f.Reason {
+		case SwarmNodeNoRoute:
+			name := f.Node
+			if !f.LastSeen.IsZero() {
+				name += fmt.Sprintf(" (last seen %s ago)", time.Since(f.LastSeen).Round(time.Second))
+			}
+			unrouted = append(unrouted, name)
+		default:
+			slow = append(slow, f.Node)
+		}
+	}
+	var parts []string
+	if len(unrouted) > 0 {
+		parts = append(parts, fmt.Sprintf("%s not connected to this node's mesh (offline, unreachable, or failing the TLS handshake)", joinNodes(unrouted)))
+	}
+	if len(slow) > 0 {
+		parts = append(parts, fmt.Sprintf("%s connected but did not answer within %s (busy, restarting, or running an older build)", joinNodes(slow), e.Window))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // remoteSwarmLookup consults other nodes. It returns every match the
