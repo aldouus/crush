@@ -583,6 +583,11 @@ func getOrRenewClient(ctx context.Context, cfg *config.ConfigStore, name string)
 func pingSession(ctx context.Context, s *ClientSession, timeout time.Duration) error {
 	pingCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// MCP replaced ping with server discovery in the 2026-07-28 protocol.
+	if result := s.InitializeResult(); result != nil && result.ProtocolVersion >= "2026-07-28" {
+		_, err := s.Discover(pingCtx, nil)
+		return err
+	}
 	return s.Ping(pingCtx, nil)
 }
 
