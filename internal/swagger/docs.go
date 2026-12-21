@@ -9134,6 +9134,10 @@ const docTemplate = `{
                 "attached": {
                     "type": "boolean"
                 },
+                "backgrounded": {
+                    "description": "Backgrounded is true when the session owns a running background job\nbut no LLM turn is in flight.",
+                    "type": "boolean"
+                },
                 "color": {
                     "type": "string"
                 },
@@ -10283,6 +10287,10 @@ const docTemplate = `{
             "properties": {
                 "animal": {
                     "type": "string"
+                },
+                "backgrounded": {
+                    "description": "Backgrounded is true when no LLM turn is running but the session\nstill owns at least one running background job on this node.",
+                    "type": "boolean"
                 },
                 "color": {
                     "description": "Color and Animal are the session's swarm identity (see\n[session.Session.Color] / .Animal). Empty when the session\nhas not yet been backfilled; the picker/sidebar should fall\nback to no color square in that case.",

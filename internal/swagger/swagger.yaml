@@ -1612,6 +1612,11 @@ definitions:
         type: string
       attached:
         type: boolean
+      backgrounded:
+        description: |-
+          Backgrounded is true when the session owns a running background job
+          but no LLM turn is in flight.
+        type: boolean
       color:
         type: string
       data_dir:
@@ -2438,6 +2443,11 @@ definitions:
     properties:
       animal:
         type: string
+      backgrounded:
+        description: |-
+          Backgrounded is true when no LLM turn is running but the session
+          still owns at least one running background job on this node.
+        type: boolean
       color:
         description: |-
           Color and Animal are the session's swarm identity (see
