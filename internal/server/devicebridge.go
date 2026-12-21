@@ -330,7 +330,8 @@ func (b *deviceBridge) onInfo(m *nats.Msg) {
 	b.reply(m, infoReply{
 		V: wireVersion, Versions: []int{wireVersion}, NodeID: b.nodeID, NodeName: b.p.node.Identity().Name,
 		DeviceID: d.DeviceID, Role: string(pairing.DefaultRole), Scopes: d.EffectiveScopes(), Features: slices.Clone(bridgeFeatures),
-		Limits: b.limits(),
+		Limits:  b.limits(),
+		Members: b.p.extras().Members,
 	}, "")
 }
 

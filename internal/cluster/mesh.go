@@ -193,6 +193,26 @@ func (m *Mesh) NumRoutes() int {
 	return m.srv.NumRoutes()
 }
 
+// RoutedPeers reports which member node IDs have a live mesh route to
+// this node. ok is false when the route table could not be read.
+func (m *Mesh) RoutedPeers() (peers map[string]bool, ok bool) {
+	m.mu.Lock()
+	srv := m.srv
+	m.mu.Unlock()
+	if srv == nil {
+		return nil, false
+	}
+	rz, err := srv.Routez(nil)
+	if err != nil {
+		return nil, false
+	}
+	peers = make(map[string]bool, len(rz.Routes))
+	for _, r := range rz.Routes {
+		peers[r.RemoteName] = true
+	}
+	return peers, true
+}
+
 // Reconcile updates the route set after membership changes.
 func (m *Mesh) Reconcile() {
 	st, err := m.node.store.Snapshot()

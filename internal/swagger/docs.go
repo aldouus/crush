@@ -7637,6 +7637,10 @@ const docTemplate = `{
         "config.SelectedModel": {
             "type": "object",
             "properties": {
+                "fast": {
+                    "description": "Used by models that advertise a fast serving tier.",
+                    "type": "boolean"
+                },
                 "frequency_penalty": {
                     "type": "number"
                 },

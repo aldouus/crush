@@ -11,6 +11,7 @@ import (
 	"github.com/taigrr/crush/internal/pubsub"
 	"github.com/taigrr/crush/internal/registry"
 	"github.com/taigrr/crush/internal/schedule"
+	"github.com/taigrr/crush/internal/shell"
 )
 
 func addTestJob(t *testing.T, b *Backend, sessionID, root string) schedule.Job {
@@ -92,4 +93,22 @@ func TestScheduleChangePublishesOverviews(t *testing.T) {
 			t.Fatal("no overview event")
 		}
 	}
+}
+
+func TestMarkBackgrounded(t *testing.T) {
+	sh, err := shell.GetBackgroundShellManager().Start(t.Context(), t.TempDir(), nil, "sleep 5", "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = shell.GetBackgroundShellManager().Kill(sh.ID) })
+	sh.SetSessionID("bg-s1")
+
+	shared := []proto.SessionOverview{{ID: "bg-s1"}, {ID: "bg-s2"}}
+	ovs := []proto.WorkspaceOverview{{Root: "/p", Sessions: shared}}
+	markBackgrounded(ovs)
+	require.True(t, ovs[0].Sessions[0].Backgrounded)
+	require.False(t, ovs[0].Sessions[1].Backgrounded)
+	require.False(t, shared[0].Backgrounded, "shared cache slice must not be mutated")
+
+	busy := []proto.WorkspaceOverview{{Root: "/p", Sessions: []proto.SessionOverview{{ID: "bg-s1", IsBusy: true}}}}
+	markBackgrounded(busy)
+	require.False(t, busy[0].Sessions[0].Backgrounded, "busy sessions are not backgrounded")
 }

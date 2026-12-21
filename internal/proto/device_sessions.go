@@ -29,10 +29,13 @@ type DeviceSessionOverview struct {
 	Animal    string `json:"animal"`
 	Favorite  bool   `json:"favorite"`
 	// Scheduled is true when the session has an active loop or cron job.
-	Scheduled bool   `json:"scheduled,omitempty"`
-	NodeID    string `json:"node_id"`
-	NodeName  string `json:"node_name"`
-	Root      string `json:"root"`
+	Scheduled bool `json:"scheduled,omitempty"`
+	// Backgrounded is true when the session owns a running background job
+	// but no LLM turn is in flight.
+	Backgrounded bool   `json:"backgrounded,omitempty"`
+	NodeID       string `json:"node_id"`
+	NodeName     string `json:"node_name"`
+	Root         string `json:"root"`
 	// DataDir is omitted from slim rows (fields=row).
 	DataDir string `json:"data_dir,omitempty"`
 	// WorkspaceID is set only while the workspace is attached; it is a

@@ -11,12 +11,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/taigrr/crush/internal/agent/notify"
-	"github.com/taigrr/crush/internal/db"
 	"github.com/taigrr/crush/internal/home"
 	"github.com/taigrr/crush/internal/permission"
 	"github.com/taigrr/crush/internal/proto"
 	"github.com/taigrr/crush/internal/pubsub"
-	"github.com/taigrr/crush/internal/registry"
 	"github.com/taigrr/crush/internal/session"
 	"github.com/taigrr/crush/internal/sound"
 	"github.com/taigrr/crush/internal/swarm"
@@ -130,13 +128,16 @@ func (b *Backend) lookupSwarmAddress(ctx context.Context, addrStr string, cluste
 			addMatch(m)
 		}
 	}
-	// Rather than keeping every swarm-touched workspace pinned in
-	// memory forever, also probe the on-disk registry: a workspace that
-	// idle-teardown released is still fully intact on disk, just not
-	// loaded. Detached matches carry only their root; the one chosen is
-	// reattached below (or by the send path).
-	for _, m := range b.peekDetachedForAddress(ctx, addr) {
-		addMatch(m)
+	// Detached workspaces (released by idle teardown, intact on disk)
+	// are matched from the in-memory name index. Detached matches carry
+	// only their root; the one chosen is reattached below (or by the
+	// send path). A full session UUID that already matched a live
+	// attached session is unique, so detached workspaces are skipped.
+	exact := addr.SessionID != "" && len(live) > 0
+	if !exact {
+		for _, m := range b.lookupNameIndex(ctx, addr) {
+			addMatch(m)
+		}
 	}
 	if len(live) > 0 {
 		return b.finishSwarmLookup(ctx, addr, live, reattach)
@@ -235,106 +236,6 @@ func (b *Backend) finishSwarmLookup(ctx context.Context, addr swarm.Address, mat
 		}
 	}
 	return SwarmLookupResult{}, ErrSwarmAddressNotFound
-}
-
-// peekDetachedForAddress searches every registry root that is not
-// currently an attached workspace for sessions matching addr, without
-// booting any of them: [db.PeekSessions] (read-only, unlocked, no
-// migrations, no shared connection pool) checks each root's on-disk
-// sessions. Matches are reported by root with an empty WorkspaceID, so
-// a registry with many stale or unrelated entries costs one cheap peek
-// each rather than N full workspace boots; only the chosen match is
-// ever reattached.
-func (b *Backend) peekDetachedForAddress(ctx context.Context, addr swarm.Address) []SwarmLookupResult {
-	if b.registry == nil {
-		return nil
-	}
-	entries, err := b.registry.List()
-	if err != nil {
-		return nil
-	}
-	seenDataDirs := make(map[string]struct{})
-	for _, ws := range b.workspaces.Seq2() {
-		if ws.Cfg != nil {
-			seenDataDirs[pathKey(ws.Cfg.Config().Options.DataDirectory)] = struct{}{}
-		}
-	}
-	var out []SwarmLookupResult
-	for _, entry := range entries {
-		if entry.Root == "" || entry.DataDir == "" {
-			continue
-		}
-		b.mu.Lock()
-		_, attached := b.pathIndex[registry.CanonicalPath(entry.Root)]
-		b.mu.Unlock()
-		if attached {
-			continue
-		}
-		dd := pathKey(entry.DataDir)
-		if _, dup := seenDataDirs[dd]; dup {
-			continue
-		}
-		seenDataDirs[dd] = struct{}{}
-		peeked, err := peekDataDirForAddress(ctx, entry.DataDir, addr, b.ownedHere)
-		if err != nil {
-			slog.Warn("Failed to probe detached workspace for swarm address", "root", entry.Root, "error", err)
-			continue
-		}
-		for _, s := range peeked {
-			out = append(out, SwarmLookupResult{
-				SessionID:     s.ID,
-				Color:         s.Color,
-				Animal:        s.Animal,
-				WorkspaceRoot: entry.Root,
-				Archived:      s.Archived,
-			})
-		}
-	}
-	return out
-}
-
-// peekDataDirForAddress returns the (non-sub-session, possibly archived)
-// sessions in the detached workspace backed by dataDir that match
-// addr, without booting a full workspace or touching the shared,
-// refcounted connection pool [db.Connect] uses. [db.PeekSessions]
-// opens its own private read-only connection, runs no migrations,
-// and takes no lock — critically, unlike a plain db.Connect call, it
-// cannot end up silently sharing an unlocked connection with a
-// concurrent, properly-locked CreateWorkspace attach against the same
-// data directory (db.Connect's pool only decides whether to acquire
-// the lock on a cache *miss*; a probe that wins the race to create
-// the pool entry would otherwise poison every later locked caller
-// for that path). It also filters archived and parent-having (sub-)
-// sessions; the id-shape check here is only a
-// defensive backstop for legacy rows with no parent pointer, mirrored
-// from isSubSession.
-// Replicas of sessions owned by other cluster nodes never match: the
-// owner answers for them, so messages go to the one writer.
-func peekDataDirForAddress(ctx context.Context, dataDir string, addr swarm.Address, owned func(string) bool) ([]db.PeekedSession, error) {
-	peeked, err := db.PeekSessionsWithArchived(ctx, dataDir)
-	if err != nil {
-		return nil, err
-	}
-	var matches []db.PeekedSession
-	for _, s := range peeked {
-		if strings.HasPrefix(s.ID, "title-") || strings.Contains(s.ID, "$$") {
-			continue
-		}
-		if !owned(s.OwnerNode) {
-			continue
-		}
-		if addr.SessionID != "" {
-			if s.ID == addr.SessionID {
-				matches = append(matches, s)
-			}
-			continue
-		}
-		if !addr.MatchesColorAnimal(s.Color, s.Animal, s.ID) {
-			continue
-		}
-		matches = append(matches, s)
-	}
-	return matches, nil
 }
 
 // SwarmSendResult is what [Backend.SwarmSend] reports back to the

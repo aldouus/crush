@@ -11,6 +11,7 @@ import (
 	"github.com/taigrr/crush/internal/proto"
 	"github.com/taigrr/crush/internal/registry"
 	"github.com/taigrr/crush/internal/session"
+	"github.com/taigrr/crush/internal/shell"
 	"github.com/taigrr/crush/internal/startuptrace"
 )
 
@@ -142,7 +143,31 @@ func (b *Backend) listAllOverviews(ctx context.Context) ([]proto.WorkspaceOvervi
 	}
 
 	b.markScheduled(out)
+	markBackgrounded(out)
 	return out, nil
+}
+
+// markBackgrounded flags idle sessions that own a running background job.
+// Session slices may be shared with the peek cache, so a workspace's
+// slice is copied before its first change.
+func markBackgrounded(ovs []proto.WorkspaceOverview) {
+	active := shell.GetBackgroundShellManager().ActiveSessions()
+	if len(active) == 0 {
+		return
+	}
+	for i := range ovs {
+		copied := false
+		for j, s := range ovs[i].Sessions {
+			if !active[s.ID] || s.IsBusy || s.Backgrounded {
+				continue
+			}
+			if !copied {
+				ovs[i].Sessions = slices.Clone(ovs[i].Sessions)
+				copied = true
+			}
+			ovs[i].Sessions[j].Backgrounded = true
+		}
+	}
 }
 
 // markScheduled flags sessions with an active scheduled wake-up. Session

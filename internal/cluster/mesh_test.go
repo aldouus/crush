@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -89,9 +90,21 @@ func TestMeshDeliversAcrossNodes(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	rsp, err := meshes[0].Request(ctx, "crush.echo", []byte("ping"))
-	require.NoError(t, err)
-	require.Equal(t, "echo:ping", string(rsp.Data))
+	// The echo subscription on node 1 propagates independently of the
+	// subscription on node 2. Retry only until node 0 sees a responder.
+	for {
+		rsp, err := meshes[0].Request(ctx, "crush.echo", []byte("ping"))
+		if !errors.Is(err, nats.ErrNoResponders) {
+			require.NoError(t, err)
+			require.Equal(t, "echo:ping", string(rsp.Data))
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func TestMeshRejectsNonMembers(t *testing.T) {

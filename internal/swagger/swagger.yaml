@@ -509,6 +509,9 @@ definitions:
     type: object
   config.SelectedModel:
     properties:
+      fast:
+        description: Used by models that advertise a fast serving tier.
+        type: boolean
       frequency_penalty:
         type: number
       max_tokens:

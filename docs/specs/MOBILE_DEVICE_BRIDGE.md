@@ -96,6 +96,7 @@ Defined feature flags (v1):
 | `heartbeat` | Streams emit `heartbeat` frames. |
 | `device_attention` | Attention is published on `crush.client.v1.<dev>.attention`. |
 | `idempotency` | `idempotency_key` is honored on `POST`. |
+| `members` | The reply carries `members`: every cluster member in the poll response's `members[]` shape (`node_id`, `name`, `node_pub`, `endpoints`, `device_ports`, `nats_urls`, `nats_endpoints`), as known by the answering node. |
 
 ## API request / response
 
