@@ -457,13 +457,8 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 		return fmt.Errorf("provider %s does not have an OAuth token", providerID)
 	}
 
-	release, err := s.lockConfig(scope)
-	if err != nil {
-		return err
-	}
-	current, err := s.checkRefreshToken(scope, providerID, providerConfig)
-	release()
-	if err != nil || !current {
+	onDisk, done, err := s.precheckRefresh(scope, providerID, &providerConfig)
+	if done || err != nil {
 		return err
 	}
 
@@ -482,22 +477,58 @@ func (s *ConfigStore) RefreshOAuthToken(ctx context.Context, scope Scope, provid
 	default:
 		return fmt.Errorf("OAuth refresh not supported for provider %s", providerID)
 	}
-	if err := s.finishRefresh(scope, providerID, providerConfig, refreshedToken, refreshErr); err != nil {
+	if err := s.finishRefresh(scope, providerID, providerConfig, onDisk, refreshedToken, refreshErr); err != nil {
 		return err
 	}
 	s.reloadAfterWrite()
 	return nil
 }
 
-func (s *ConfigStore) finishRefresh(scope Scope, providerID string, providerConfig ProviderConfig, refreshedToken *oauth.Token, refreshErr error) error {
+// precheckRefresh adopts a token another process already saved. A saved
+// token that has since expired replaces the in-memory one so the exchange
+// uses the newest refresh token. Lock and read failures are not fatal; the
+// refresh proceeds as if nothing was saved.
+func (s *ConfigStore) precheckRefresh(scope Scope, providerID string, providerConfig *ProviderConfig) (onDisk, done bool, err error) {
 	release, err := s.lockConfig(scope)
 	if err != nil {
-		return err
+		slog.Warn("Failed to lock config for pre-check, proceeding anyway", "provider", providerID, "error", err)
+		return false, false, nil
 	}
 	defer release()
-	current, err := s.checkRefreshToken(scope, providerID, providerConfig)
-	if err != nil || !current {
-		return err
+	saved, err := s.loadTokenFromDisk(scope, providerID)
+	if err != nil {
+		slog.Warn("Failed to read token from config file", "provider", providerID, "error", err)
+		return false, false, nil
+	}
+	if saved == nil || sameToken(saved, providerConfig.OAuthToken) {
+		return saved != nil, false, nil
+	}
+	if !saved.IsExpired() {
+		slog.Info("Using token refreshed by another session", "provider", providerID)
+		return true, true, s.applyToken(*providerConfig, saved, providerID)
+	}
+	providerConfig.OAuthToken = saved
+	return true, false, nil
+}
+
+// finishRefresh persists the exchange result unless a newer sign-in, refresh,
+// or logout happened while the exchange ran.
+func (s *ConfigStore) finishRefresh(scope Scope, providerID string, providerConfig ProviderConfig, onDisk bool, refreshedToken *oauth.Token, refreshErr error) error {
+	release, lockErr := s.lockConfig(scope)
+	if lockErr != nil {
+		slog.Warn("Failed to lock config after refresh, proceeding anyway", "provider", providerID, "error", lockErr)
+	} else {
+		defer release()
+		saved, err := s.loadTokenFromDisk(scope, providerID)
+		if err != nil {
+			return err
+		}
+		if saved == nil && onDisk {
+			return fmt.Errorf("provider %s no longer has a saved OAuth token", providerID)
+		}
+		if saved != nil && !sameToken(saved, providerConfig.OAuthToken) && !saved.IsExpired() {
+			return s.applyToken(providerConfig, saved, providerID)
+		}
 	}
 	if refreshErr != nil {
 		return fmt.Errorf("failed to refresh OAuth token for provider %s: %w", providerID, refreshErr)
@@ -508,24 +539,8 @@ func (s *ConfigStore) finishRefresh(scope Scope, providerID string, providerConf
 	return s.applyToken(providerConfig, refreshedToken, providerID)
 }
 
-// checkRefreshToken runs under the config lock. A newer sign-in or refresh
-// wins even if the exchange using the old credentials succeeded.
-func (s *ConfigStore) checkRefreshToken(scope Scope, id string, provider ProviderConfig) (bool, error) {
-	saved, err := s.loadTokenFromDisk(scope, id)
-	if err != nil {
-		return false, err
-	}
-	if saved == nil {
-		return false, fmt.Errorf("provider %s no longer has a saved OAuth token", id)
-	}
-	old := provider.OAuthToken
-	if saved.AccessToken == old.AccessToken && saved.RefreshToken == old.RefreshToken {
-		return true, nil
-	}
-	if saved.IsExpired() {
-		return false, fmt.Errorf("provider %s credentials changed during refresh", id)
-	}
-	return false, s.applyToken(provider, saved, id)
+func sameToken(a, b *oauth.Token) bool {
+	return a.AccessToken == b.AccessToken && a.RefreshToken == b.RefreshToken
 }
 
 func (s *ConfigStore) signedInWithChatGPT(providerID string) bool {

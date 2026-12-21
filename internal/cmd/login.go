@@ -269,7 +269,7 @@ func loginOpenAI(c *client.Client, wsID string, force bool) error {
 	ctx := getLoginContext()
 
 	signIn, err := chatGPTSignIn(ctx, c, wsID)
-	if err != nil {
+	if err != nil && !force {
 		return err
 	}
 	if signIn != nil && !force {
