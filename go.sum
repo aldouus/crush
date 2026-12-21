@@ -455,8 +455,8 @@ github.com/taigrr/catwalk v0.55.0-fork h1:Aqzi22mxYtMWeFTp9e3kD00RisSVdmzahTsDol
 github.com/taigrr/catwalk v0.55.0-fork/go.mod h1:X1axRtrwz46qnkRkyXpj0obhCASciprQfgbaB4CR8Eo=
 github.com/taigrr/colorhash v0.8.0 h1:AlPmt+NXJTxOoLl+1J6xC4dslesBvHX5rR8Zoya6los=
 github.com/taigrr/colorhash v0.8.0/go.mod h1:35hegIvmQlkp+MLhVfoMZ2WQMVyn2hbxNU4LlsI/A4U=
-github.com/taigrr/fantasy v0.31.1-fork h1:dPPP6MYFw8wdJfEnuRHjG0U5wxtmrciRVyc1vTHBQ/0=
-github.com/taigrr/fantasy v0.31.1-fork/go.mod h1:ebBOnhTljFNX9c6cq9iYihO4ceGegiGCxRo0skadhVI=
+github.com/taigrr/fantasy v0.31.2-fork h1:lknAC/SwsSFwFnnP2Sexqw6nTLq+d+ID6SmGIO7Uv+0=
+github.com/taigrr/fantasy v0.31.2-fork/go.mod h1:ebBOnhTljFNX9c6cq9iYihO4ceGegiGCxRo0skadhVI=
 github.com/taigrr/simplecolorpalettes v0.10.1 h1:RzMF1P6uWKZmdDAZFliFquzTrjj/JprXmqKAGVTunew=
 github.com/taigrr/simplecolorpalettes v0.10.1/go.mod h1:BY4QmT0/721SP4Ae/7dIh7S2+lTAiXKWJmGN9P+Ng2o=
 github.com/tidwall/gjson v1.21.3 h1:bYKfzcNCbYJyQCX44C/UlsyOWjKG4rg9hYh91T7ciyk=
