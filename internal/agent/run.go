@@ -524,7 +524,11 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 				if createErr != nil {
 					return callContext, prepared, createErr
 				}
-				prepared.Messages = append(prepared.Messages, userMessage.ToAIMessage()...)
+				aside := userMessage.ToAIMessage()
+				prepared.Messages = append(prepared.Messages, aside...)
+				// Persist so later steps of this turn still see the
+				// aside; otherwise the model loses it after one step.
+				prepared.PersistMessages = append(prepared.PersistMessages, aside...)
 			}
 
 			prepared.Messages = a.workaroundProviderMediaLimitations(prepared.Messages, largeModel)
